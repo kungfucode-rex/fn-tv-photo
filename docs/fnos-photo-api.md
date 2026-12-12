@@ -221,9 +221,12 @@ that went in. `m` is a re-encode, but a close one — that same sample's `m` sit
 2 bits out of 128 away from the original's perceptual hash, which is well inside the
 distance an identity comparison should accept. (Both measured 2026-10-09.)
 
-Video streams support HTTP `Range`, so seeking works. `isLive=1` marks an iPhone
-Live Photo; its clip is at `additional.thumbnail.videoUrl` and only deserves a
-badge when that URL is actually present.
+Video streams support HTTP `Range`, so seeking works. `isLive` marks a Live Photo, but it is
+a **kind, not a boolean**: an iPhone capture was recorded with `1`, and a vivo X500's
+`IMG_20261212_103940.jpeg` on current fnOS firmware answers **`2`** (measured 2026-12-12),
+with its clip at `additional.thumbnail.videoUrl` exactly as the `1` case does. Treat any
+non-zero value as live; a client that tests `== 1` sees the newer phones' Live Photos as
+ordinary stills. The clip only deserves a badge when that URL is actually present.
 
 ## 5. Endpoints used
 

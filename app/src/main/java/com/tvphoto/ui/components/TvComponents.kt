@@ -3,6 +3,7 @@ package com.tvphoto.ui.components
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,10 +11,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,10 +27,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -147,6 +155,66 @@ fun Badge(text: String, modifier: Modifier = Modifier) {
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
+        )
+    }
+}
+
+/**
+ * The mark a Live Photo wears, on a grid tile and on the preview alike.
+ *
+ * It is [Badge] plus a drawn glyph rather than the word 实况 alone for one reason: seen from
+ * a sofa, a small pill whose shape is identical to 视频's is read as "this is a video" and
+ * then corrected by reading the tiny word. The dot-in-a-ring is the mark every phone uses
+ * for a Live Photo, so the two kinds of tile are told apart before the text is read.
+ *
+ * The glyph is drawn rather than borrowed from an icon font: the app carries no icon
+ * dependency, and at 11 dp two arcs and a dot are all that survives the raster anyway.
+ */
+@Composable
+fun LiveBadge(
+    label: String,
+    modifier: Modifier = Modifier,
+    textStyle: TextStyle = MaterialTheme.typography.labelSmall,
+    padding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xCC000000))
+            .padding(padding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        LiveMark(Modifier.size(11.dp))
+        Text(
+            text = label,
+            style = textStyle,
+            color = Color.White,
+        )
+    }
+}
+
+/**
+ * A dot inside an open ring: the Live Photo mark, drawn small enough to sit in a badge.
+ *
+ * The ring is deliberately not closed. A full ring around a dot reads as a target — a
+ * button, not a badge — while the gap makes it read as a pulse, which is what the still is
+ * doing a moment after you look at it.
+ */
+@Composable
+private fun LiveMark(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val radius = size.minDimension / 2f
+        val center = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(color = Color.White, radius = radius * 0.30f, center = center)
+        drawArc(
+            color = Color.White,
+            startAngle = -70f,
+            sweepAngle = 285f,
+            useCenter = false,
+            topLeft = Offset(center.x - radius * 0.80f, center.y - radius * 0.80f),
+            size = Size(radius * 1.60f, radius * 1.60f),
+            style = Stroke(width = radius * 0.22f, cap = StrokeCap.Round),
         )
     }
 }

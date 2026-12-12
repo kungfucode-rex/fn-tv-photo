@@ -51,6 +51,7 @@ import com.tvphoto.ui.Screen
 import com.tvphoto.ui.cacheKey
 import com.tvphoto.ui.components.Badge
 import com.tvphoto.ui.components.FocusableSurface
+import com.tvphoto.ui.components.LiveBadge
 import com.tvphoto.ui.components.PrefetchAhead
 import com.tvphoto.ui.components.RetryButton
 import com.tvphoto.ui.components.SectionHeader
@@ -309,7 +310,7 @@ private fun PhotoCell(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (item.isVideo) Badge(stringResource(R.string.badge_video))
-                if (item.hasMotionClip) Badge(stringResource(R.string.badge_live))
+                if (item.hasMotionClip) LiveBadge(stringResource(R.string.badge_live))
             }
         }
     }

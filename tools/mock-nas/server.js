@@ -376,6 +376,11 @@ function folderFileEntry(photo) {
     for (let i = 0; i < PER_DAY; i++) {
       const isVideo = d % 9 === 0 && i === 0;
       const isLive = !isVideo && d % 7 === 0 && i === 1;
+      // Both values a real server uses: 1 is the older iPhone capture the docs recorded,
+      // 2 is what current firmware answers for a vivo X500's Live Photo (measured
+      // 2026-12-12). Alternating means a client that still tests `isLive == 1` shows half
+      // of these as ordinary stills — the exact bug `FnMediaParserTest` pins.
+      const liveKind = isLive ? (d % 14 === 0 ? 1 : 2) : 0;
       const width = isVideo ? 1920 : 4000;
       const height = isVideo ? 1080 : 2250;
       const gid = photos.length;
@@ -407,7 +412,7 @@ function folderFileEntry(photo) {
         height,
         width,
         geo: '',
-        isLive: isLive ? 1 : 0,
+        isLive: liveKind,
         rotation: 0,
         isCanPreview: 1,
         photoUUID: u,

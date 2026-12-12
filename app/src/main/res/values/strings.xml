@@ -50,7 +50,7 @@
 
     <!-- Media kinds -->
     <string name="badge_video">视频</string>
-    <string name="badge_live">动图</string>
+    <string name="badge_live">实况</string>
     <string name="album_untitled">未命名相册</string>
     <string name="shared_by">来自 %1$s</string>
     <string name="shared_albums_empty">还没有人分享相册给你。别人把相册共享给你的账号后，就会出现在这里。</string>

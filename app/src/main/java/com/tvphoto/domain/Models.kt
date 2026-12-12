@@ -20,6 +20,17 @@ data class MediaItem(
     val hasMotionClip: Boolean get() = isLivePhoto && !videoUrl.isNullOrBlank()
 
     /**
+     * The clip a Live Photo plays, or null when there is nothing to play.
+     *
+     * One answer for the badge, the preview's autoplay and the test that pins both: a Live
+     * Photo the server indexed a clip for is a Live Photo everywhere, and one it did not is a
+     * still everywhere. [bestVideoUrl] is deliberately not this — its fallback to [fullUrl]
+     * is right for a video whose listing carried no stream address and wrong here, where the
+     * fallback would be the photograph itself.
+     */
+    val liveClipUrl: String? get() = if (hasMotionClip) videoUrl else null
+
+    /**
      * The still the viewer draws for this entry.
      *
      * [original] picks the file itself over the server's ~1920px thumbnail, which is

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The surface a Live Photo's clip is drawn on.
+
+  A `texture_view` rather than media3's default `surface_view`, and a transparent shutter
+  rather than the default black one, for one reason: this player is laid *over* the still
+  the viewer already has on screen. A SurfaceView cuts a hole in the window and is black
+  until its first frame arrives — on a NAS that reads as a black rectangle over the photo
+  for as long as the clip takes to load. A TextureView composites with the window, so the
+  still shows through until there are pixels to replace it. The alpha gating in
+  `LivePhotoMotion` then fades the clip in on its first frame and out on its last, so no
+  state of this player is ever a black rectangle.
+-->
+<androidx.media3.ui.PlayerView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    app:resize_mode="fit"
+    app:shutter_background_color="@android:color/transparent"
+    app:surface_type="texture_view"
+    app:use_controller="false" />

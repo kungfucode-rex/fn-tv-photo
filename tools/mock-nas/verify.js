@@ -209,9 +209,17 @@ function control(path) {
   }
 
   // 5. Media needs only the token.
+  //
+  // The rendition route is looked up by id **and** uuid — the mock checks both, the way a
+  // real NAS's thumbnail store does — so this asks for a record the listing actually
+  // returned rather than a made-up uuid, which would now be a 404.
+  const known = day.code === 0 ? day.data.list[0] : null;
+  const rendition = known
+    ? `/p/api/v1/stream/p/t/${known.id}/m/${known.photoUUID}`
+    : `/p/api/v1/stream/p/t/1000/s/${'0'.repeat(8)}-mock-4000-8000-000000000000`;
   const media = await new Promise((resolve) => {
     http
-      .get(`http://${HOST}:${PORT}/p/api/v1/stream/p/t/1000/s/${'0'.repeat(8)}-mock-4000-8000-000000000000`, {
+      .get(`http://${HOST}:${PORT}${rendition}`, {
         headers: { AccessToken: session.token },
       }, (res) => {
         const chunks = [];

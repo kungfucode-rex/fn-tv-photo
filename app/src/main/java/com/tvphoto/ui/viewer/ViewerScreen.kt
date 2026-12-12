@@ -22,6 +22,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -112,6 +113,7 @@ import com.tvphoto.domain.walkPagingPointer
 import com.tvphoto.ui.MainViewModel
 import com.tvphoto.ui.Screen
 import com.tvphoto.ui.SlideshowDelta
+import com.tvphoto.ui.components.LiveBadge
 import com.tvphoto.ui.components.PrefetchAhead
 import com.tvphoto.ui.components.Spinner
 import com.tvphoto.ui.components.StatusMessage
@@ -284,6 +286,15 @@ fun ViewerScreen(
     var videoPlaying by remember { mutableStateOf(false) }
     var videoStarted by remember { mutableStateOf(false) }
 
+    // A Live Photo's clip, unlike a video, plays by itself — see [LivePhotoMotion] for why
+    // the two differ. These are keyed by the photo's id rather than being flags, because the
+    // rule is "once per arrival": paging to another live photo, or back to this one later,
+    // is a new arrival and the motion plays again. `liveFrameFor` is what lets the spinner
+    // get out of the way: a clip already drawing is not a black window, even while the
+    // still it sits on is still arriving.
+    var liveDoneFor by remember { mutableStateOf<Long?>(null) }
+    var liveFrameFor by remember { mutableStateOf<Long?>(null) }
+
     // Where the transport bar's seek goes. Created here and attached by [VideoPlayer] for as
     // long as one is composed, so it is null-safe on a video nobody has started yet.
     val videoHandle = remember { VideoHandle() }
@@ -351,6 +362,13 @@ fun ViewerScreen(
     val currentId = layerIds[frontLayer] ?: items.first().id
     val currentIndex = indexById[currentId] ?: positionHint.coerceIn(0, items.lastIndex)
     val current = items.getOrNull(currentIndex) ?: items.first()
+
+    /**
+     * The clip this photo would play, or null for an ordinary still — see
+     * `MediaItem.liveClipUrl`. One read for the badge and the player, so the two can never
+     * disagree about whether this entry is a Live Photo.
+     */
+    val liveClip = current.liveClipUrl
 
     // How wide the window is, for deciding whether a photo will leave side bars. The
     // decoded image's own aspect is what actually matters — see [PhotoLayer] — but the
@@ -952,8 +970,16 @@ fun ViewerScreen(
 
     // A request for the original belongs to the photo that was on screen when it was made:
     // paging on makes it somebody else's.
+    //
+    // A Live Photo's two marks are cleared here for the same reason, one step stronger:
+    // they are keyed by the photo's id, and an id can be arrived at twice. Without this,
+    // paging away and back would find the old id still marked done and leave the second
+    // visit without its motion — the still would be right and the feature would look
+    // broken exactly when somebody went back to look again.
     LaunchedEffect(currentId) {
         if (originalRequest != null && originalRequest != currentId) originalRequest = null
+        if (liveDoneFor != currentId) liveDoneFor = null
+        if (liveFrameFor != currentId) liveFrameFor = null
     }
 
     // Which originals are already on disk, asked off the main thread for the photo on screen
@@ -1759,14 +1785,54 @@ fun ViewerScreen(
             }
         }
 
+        // A Live Photo's motion, over its own still. The opposite of the rule above, on
+        // purpose: the photo is already on screen and the clip is one or two seconds of it,
+        // so there is nothing to ask — see [LivePhotoMotion].
+        //
+        // Drawn inside the same camera move as the photo layer, or a show with 效果 放大
+        // would push the still in while the clip sat still on top of it, leaving a border of
+        // the photograph visible around the moving part. The move is read at draw time, like
+        // the layer's, so it costs no recomposition per frame.
+        if (liveClip != null) {
+            val arrivalId = currentId
+            if (liveDoneFor != arrivalId) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val move = slideshowMotion(
+                                progress = zoomProgress.value,
+                                angleRadians = zoomAngle,
+                                widthPx = size.width,
+                                heightPx = size.height,
+                            )
+                            scaleX = move.scale
+                            scaleY = move.scale
+                            translationX = move.translationX
+                            translationY = move.translationY
+                        },
+                ) {
+                    LivePhotoMotion(
+                        url = liveClip,
+                        streams = viewModel.videoStreams,
+                        modifier = Modifier.fillMaxSize(),
+                        onFirstFrame = { liveFrameFor = arrivalId },
+                        onFinished = { liveDoneFor = arrivalId },
+                    )
+                }
+            }
+        }
+
         // A photo that has not arrived leaves a black window — the viewer opens on one,
         // and on a slow link it stays black for as long as the download takes, which
         // says nothing about whether anything is happening. A spinner says it.
         //
         // Only ever shown when there is genuinely nothing to look at: a page turn keeps
         // the photo being left on screen until the next one is decoded, so the front
-        // layer is ready throughout, and a file that failed is not on its way.
-        if (frontIsLoading()) {
+        // layer is ready throughout, and a file that failed is not on its way. A Live
+        // Photo whose clip is already drawing is not a black window either, even while
+        // its still is still on its way underneath.
+        if (frontIsLoading() && liveFrameFor != currentId) {
             Column(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1826,6 +1892,25 @@ fun ViewerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 32.dp, bottom = 28.dp),
+            )
+        }
+
+        // The Live Photo mark, on the picture itself rather than only on its tile: the
+        // tile's badge was the only place that said "this one moves", and by the time the
+        // motion has played once and settled back into the photograph there is nothing on
+        // screen to say what was just seen or that this is not an ordinary still. Top-right
+        // because every other corner already belongs to something.
+        //
+        // Not in a screensaver, which draws no chrome at all: a badge there would be a label
+        // on the wallpaper.
+        if (liveClip != null && !screenSaver) {
+            LiveBadge(
+                label = stringResource(R.string.badge_live),
+                textStyle = MaterialTheme.typography.labelMedium,
+                padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 36.dp, top = 30.dp),
             )
         }
 

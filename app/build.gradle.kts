@@ -11,7 +11,7 @@ plugins {
  * BuildConfig.VERSION_NAME) and the APK's file name, so bumping it here also renames
  * the artifact that gets published.
  */
-val appVersionName = "1.5.27"
+val appVersionName = "1.5.28"
 android {
     namespace = "com.tvphoto"
     compileSdk = 36
@@ -479,7 +479,31 @@ android {
         // scrub ten seconds a press and a held key repeats, while with it closed they still
         // page, because paging is this app's one browsing gesture and a video should not
         // take it away.
-        versionCode = 53
+        // 54 is 1.5.28, which is 53 after the television reported the other half of the
+        // same library: "就我的照片，最近12月份里，今天的照片就有几张实况照片", and then named
+        // them — "第 14，15，16 张是 实况照片". There was no 实况 badge on those tiles and
+        // nothing moved when one was opened. Two things were wrong, and only one of them was
+        // missing code.
+        //
+        // (1) **`isLive` is a kind, not a boolean.** That NAS answers `"isLive": 2` for a
+        // vivo X500's Live Photo — the four consecutive 10:39 captures — while the older
+        // evidence (an iPhone) recorded `1`. The parser tested `== 1`, so every one of them
+        // was read as an ordinary still: no badge, no clip, nothing to play. Anything the
+        // server calls live is live now, and `FnMediaParserTest` pins the captured `2` and
+        // the older `1` against records taken from the NAS.
+        //
+        // (2) The viewer only ever built a player for `isVideo` (docs/verification.md #48
+        // said so in as many words). A Live Photo's clip is now an overlay **on its own
+        // still**, not a mode: it starts by itself, once per arrival (revisiting the photo
+        // is a new arrival), inside the show's camera move and crossfade, and fades out on
+        // its last frame back to the photograph. It is silent, with its audio track not even
+        // selected, because it begins without being asked and a slideshow may already be
+        // playing music; a video, which somebody pressed OK on, keeps its sound. The surface
+        // is a TextureView with a transparent shutter and is not drawn until its first
+        // frame, so at no point does a black rectangle replace the picture. The grid tile
+        // and the preview now wear the same drawn dot-in-a-ring and the word 实况 — the
+        // tile's old wording was 动图.
+        versionCode = 54
         versionName = appVersionName
 
         // How long the app may sit untouched before the 屏保相册 starts playing. The release

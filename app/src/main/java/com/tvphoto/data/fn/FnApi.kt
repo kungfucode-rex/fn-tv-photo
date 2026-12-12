@@ -134,7 +134,7 @@ class FnApi(private val http: FnHttpClient) {
                 faceId = faceId,
                 count = item.optInt("itemCount", 0),
                 avatarUrl = if (faceId > 0) {
-                    absoluteUrl(session.baseUrl, "/p/api/v1/stream/face/$faceId")
+                    FnMediaParser.absoluteUrl(session.baseUrl, "/p/api/v1/stream/face/$faceId")
                 } else {
                     null
                 },
@@ -242,7 +242,7 @@ class FnApi(private val http: FnHttpClient) {
             name = item.optString("albumName"),
             photoCount = item.optInt("photoCount", 0),
             videoCount = item.optInt("videoCount", 0),
-            coverUrl = absoluteUrl(
+            coverUrl = FnMediaParser.absoluteUrl(
                 session.baseUrl,
                 item.optString("posterImgUrl").ifBlank { item.optString("posterUrl") },
             ),
@@ -349,53 +349,7 @@ class FnApi(private val http: FnHttpClient) {
     }
 
     private fun parseMediaList(session: FnSession, array: List<JSONObject>): List<MediaItem> =
-        array.map { parseMedia(session.baseUrl, it) }
-
-    private fun parseMedia(baseUrl: String, json: JSONObject): MediaItem {
-        val thumbnail = json.optJSONObject("additional")?.optJSONObject("thumbnail")
-        val isVideo = json.optString("category").equals("video", ignoreCase = true)
-        val isLivePhoto = json.optInt("isLive", 0) == 1
-        val id = json.optLong("id", 0L)
-        // Present on every listing, and the only half of a thumbnail URL that a folder's
-        // file list gives — see `FnStreamUrl`.
-        val uuid = json.optString("photoUUID")
-
-        // Prefer the medium tier: it is ~1920px, which is right for a TV grid and
-        // still cheap on a LAN. `l` is not served by current firmware.
-        val thumbRelative = thumbnail?.let { thumb ->
-            listOf("mUrl", "sUrl", "xsUrl", "xxsUrl", "originalUrl")
-                .firstNotNullOfOrNull { key -> thumb.optString(key).ifBlank { null } }
-        }
-
-        return MediaItem(
-            id = id,
-            name = json.optString("fileName").ifBlank {
-                json.optString("filePath").trimEnd('/').substringAfterLast('/')
-            },
-            isVideo = isVideo,
-            isLivePhoto = isLivePhoto,
-            // The folder listing sends no URLs at all, so the identity in the record is
-            // what addresses the same stream its ready-made URLs would have pointed at.
-            // Without this a folder's photos had no thumbnail and drew as black tiles.
-            thumbnailUrl = absoluteUrl(baseUrl, thumbRelative)
-                ?: FnStreamUrl.rendition(baseUrl, id, uuid, "m"),
-            fullUrl = absoluteUrl(baseUrl, thumbnail?.optString("originalUrl"))
-                ?: FnStreamUrl.rendition(baseUrl, id, uuid, "o"),
-            videoUrl = absoluteUrl(baseUrl, thumbnail?.optString("videoUrl"))
-                ?: if (isVideo || isLivePhoto) FnStreamUrl.video(baseUrl, id) else null,
-            takenAt = json.optString("dateTime").ifBlank { json.optString("photoDateTime") }
-                .ifBlank { null },
-            width = json.optInt("width", 0),
-            height = json.optInt("height", 0),
-            fileSize = json.optLong("fileSize", 0L),
-        )
-    }
-
-    private fun absoluteUrl(baseUrl: String, relative: String?): String? {
-        if (relative.isNullOrBlank()) return null
-        if (relative.startsWith("http://") || relative.startsWith("https://")) return relative
-        return baseUrl.trimEnd('/') + "/" + relative.trimStart('/')
-    }
+        array.map { FnMediaParser.parse(session.baseUrl, it) }
 
     private fun JSONObject?.array(key: String): List<JSONObject> {
         val arr: JSONArray = this?.optJSONArray(key) ?: return emptyList()

@@ -70,7 +70,10 @@ Viewing:
 - **Video and Live Photos** — a video does **not** start by itself: it opens on its own still
   with a play mark, and OK starts it. Its info band (↑) is a transport bar, where ← / → rewind
   and fast-forward ten seconds and OK plays/pauses; the stream scrubs and is never cached.
-  Live Photos carry a badge and play their moving part.
+  A Live Photo is the opposite: its tile and its full-screen view both wear a **Live** badge,
+  and previewing it **plays its moving part once, by itself** — opening it, paging onto it or
+  back onto it, and a slideshow reaching it all do. The clip is silent and ends on the
+  photograph itself; there is nothing to press and no transport bar.
 - **It remembers where you were** — leaving a photo returns to that photo in the grid, leaving a
   grid returns to that month, and so on up.
 

@@ -644,16 +644,19 @@ private fun GeneralPane(viewModel: MainViewModel, paneTop: FocusRequester) {
 }
 
 /**
- * The slideshow's interval and order, and a line naming the music catalogue.
+ * The slideshow's interval, order and transition, and a line naming the music catalogue.
  *
- * Both rows write the preferences the viewer's own 幻灯片 row writes, through the same view
- * model setters, so the two doors cannot disagree: the viewer recomposes off the same
- * `StateFlow` this page does.
+ * The interval and the order write the preferences the viewer's own 幻灯片 row writes,
+ * through the same view model setters, so the two doors cannot disagree: the viewer
+ * recomposes off the same `StateFlow` this page does. The transition is deliberately only
+ * here — the viewer's row has room for five controls beside the photo's details, and a
+ * sixth pushed the date and file size onto a second line. It is chosen once, like 预览原图.
  */
 @Composable
 private fun SlideshowPane(viewModel: MainViewModel, paneTop: FocusRequester) {
     val interval by viewModel.slideshowSeconds.collectAsStateWithLifecycle()
     val shuffled by viewModel.slideshowShuffled.collectAsStateWithLifecycle()
+    val transition by viewModel.slideshowTransition.collectAsStateWithLifecycle()
     val selectedMusic by viewModel.slideshowMusic.collectAsStateWithLifecycle()
 
     val options = SettingsStore.INTERVAL_OPTIONS
@@ -706,6 +709,19 @@ private fun SlideshowPane(viewModel: MainViewModel, paneTop: FocusRequester) {
             modifier = rowFocus(1),
         )
 
+        ActionRow(
+            label = stringResource(R.string.settings_slideshow_transition),
+            value = if (transition.zooms) {
+                stringResource(R.string.slideshow_transition_zoom)
+            } else {
+                stringResource(R.string.slideshow_transition_none)
+            },
+            hint = stringResource(R.string.settings_slideshow_transition_hint),
+            valueColor = MaterialTheme.colorScheme.primary,
+            onClick = { viewModel.setSlideshowTransition(transition.next()) },
+            modifier = rowFocus(2),
+        )
+
         // Two rows, one page. 背景音乐 is the setting — what plays, and how much of it is
         // ticked — and 上传背景音乐 is the button the page is reached by. Both open the same
         // screen and Back returns to this pane, because the phone upload, the list and the
@@ -720,10 +736,10 @@ private fun SlideshowPane(viewModel: MainViewModel, paneTop: FocusRequester) {
             },
             valueColor = MaterialTheme.colorScheme.primary,
             onClick = {
-                viewModel.saveIndex(PositionKeys.SETTINGS_ROW, 2)
+                viewModel.saveIndex(PositionKeys.SETTINGS_ROW, 3)
                 viewModel.openMusicUpload()
             },
-            modifier = rowFocus(2),
+            modifier = rowFocus(3),
         )
 
         ActionRow(
@@ -732,10 +748,10 @@ private fun SlideshowPane(viewModel: MainViewModel, paneTop: FocusRequester) {
             hint = stringResource(R.string.settings_music_upload_hint),
             valueColor = MaterialTheme.colorScheme.primary,
             onClick = {
-                viewModel.saveIndex(PositionKeys.SETTINGS_ROW, 3)
+                viewModel.saveIndex(PositionKeys.SETTINGS_ROW, 4)
                 viewModel.openMusicUpload()
             },
-            modifier = rowFocus(3),
+            modifier = rowFocus(4),
         )
     }
 }

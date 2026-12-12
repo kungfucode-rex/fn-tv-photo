@@ -77,6 +77,18 @@ class SettingsStore(context: Context) : SignModeStore, CertificatePinStore {
         set(value) = prefs.edit().putBoolean(KEY_SHUFFLE, value).apply()
 
     /**
+     * What a photo does while the slideshow holds it — still, or a slow push-in.
+     *
+     * Persisted like the interval and the order: a show is set up before it starts, and a
+     * transition that fell back to 无 on every restart would be one nobody watching ever
+     * gets to rely on.
+     */
+    var slideshowTransition: SlideshowTransition
+        get() = SlideshowTransition.fromId(prefs.getString(KEY_TRANSITION, null))
+            ?: SlideshowTransition.DEFAULT
+        set(value) = prefs.edit().putString(KEY_TRANSITION, value.id).apply()
+
+    /**
      * The album this television plays by itself after nobody has touched the remote for
      * a while — the 屏保相册 — or null when none is set, which is the default.
      *
@@ -258,6 +270,7 @@ class SettingsStore(context: Context) : SignModeStore, CertificatePinStore {
         private const val KEY_SLIDESHOW = "slideshow_seconds"
         private const val KEY_PREVIEW_ORIGINAL = "preview_original"
         private const val KEY_SHUFFLE = "slideshow_shuffled"
+        private const val KEY_TRANSITION = "slideshow_transition"
         private const val KEY_FOLDER_LAYOUT = "folder_layout"
         private const val KEY_MUSIC = "slideshow_music"
         private const val KEY_MUSIC_ORDER = "music_order"

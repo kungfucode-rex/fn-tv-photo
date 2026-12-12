@@ -22,6 +22,8 @@
  *                                       has to notice that it is gone
  *   GET /__control/slow-media?ms=N&sizes=o -> delay image responses, so the viewer's
  *                                       "wait for the next photo" state is observable
+ *   GET /__control/subfolders?count=N -> how many subfolders the next folder listing has,
+ *                                       for the folder browser whose block of them wraps
  */
 
 const http = require('http');
@@ -306,6 +308,66 @@ let photoIdSeq = 1000;
 /** Granted-album ids, shared with /__control/grant-album. */
 let sharedAlbumIdSeq = 200;
 
+/**
+ * How many subfolders `/p/api/v1/folder_view/getFolderList` answers with.
+ *
+ * Three is what the seeded library had, and the folder browser used to draw all of them in
+ * one sideways-scrolling row. That row only misbehaves once there are more folders than fit
+ * on the screen — which is the television's report, "子文件夹都平铺在第一行，有很长的水平滚动
+ * 条" — and three folders can never show it. `/__control/subfolders?count=14` is what makes
+ * that case reproducible; the cap is so a mistyped query cannot ask for a million names.
+ */
+let subFolderCount = 3;
+
+/** Names for a listing of [count] subfolders; one of them is long enough to need the ellipsis. */
+function subFolderNames(count) {
+  const names = [
+    '子目录 A',
+    '子目录 B',
+    '2025 归档',
+    '2025 年家庭旅行与毕业典礼照片归档',
+    '2024 春节',
+    '孩子们的画',
+    '海边',
+    '毕业典礼',
+    '2026 元旦',
+    '旧手机导入',
+  ];
+  return Array.from({ length: count }, (_, i) => (i < names.length ? names[i] : `子目录 ${i + 1}`));
+}
+
+/**
+ * One entry of `/p/api/v1/folder_view/getFileList`, in the shape the real NAS answers with.
+ *
+ * It carries the photo's own record — id, uuid, category, type, name, size, dimensions —
+ * and no `additional` block at all. That absence is the whole reason a folder's photo grid
+ * came up black on a real NAS: every other listing sends ready-made
+ * `additional.thumbnail.*` URLs, so reading only those was enough until a folder was opened.
+ */
+function folderFileEntry(photo) {
+  return {
+    id: photo.id,
+    ownerId: photo.ownerId,
+    dateTime: photo.dateTime,
+    photoDateTime: photo.photoDateTime,
+    fileType: photo.fileType,
+    category: photo.category,
+    fileName: photo.fileName,
+    fileSize: photo.fileSize,
+    isCollect: photo.isCollect,
+    mp: photo.mp,
+    filePath: photo.filePath,
+    width: photo.width,
+    height: photo.height,
+    geo: photo.geo,
+    isLive: photo.isLive,
+    rotation: photo.rotation,
+    isCanPreview: photo.isCanPreview,
+    photoUUID: photo.photoUUID,
+    fileHash: `mock-${photo.id}`,
+  };
+}
+
 (function seed() {
   const today = new Date('2026-10-05T12:00:00Z');
   for (let d = 0; d < DAYS; d++) {
@@ -516,10 +578,19 @@ function serveMedia(req, res, url) {
     return sendJson(res, fail(401, 'thumbnail requires a valid token'), 200);
   }
 
-  const streamMatch = /^\/p\/api\/v1\/stream\/p\/t\/(\d+)\/([a-z]+)\//.exec(url.pathname);
+  const streamMatch = /^\/p\/api\/v1\/stream\/p\/t\/(\d+)\/([a-z]+)\/([^/]*)$/.exec(url.pathname);
   if (streamMatch) {
     const id = Number(streamMatch[1]);
     const size = streamMatch[2];
+    const uuid = streamMatch[3];
+    // The real server looks the rendition up by the UUID in the path — an id it knows with
+    // a uuid it does not is a 404, which is a published failure mode of the thumbnail
+    // store. Checking it here means a client that builds its own URL out of the folder
+    // listing cannot pass with the wrong half: the tile would go back to being empty.
+    const photo = photos.find((p) => p.id === id);
+    if (!photo || (uuid && photo.photoUUID !== uuid)) {
+      return sendJson(res, fail(404, `no rendition ${id}/${size}/${uuid}`), 200);
+    }
     const known = Object.prototype.hasOwnProperty.call(SIZE_MAP, size);
     const [w, h] = SIZE_MAP[size] || SIZE_MAP.m;
     const jpeg = testPhoto(id, known ? size : 'm');
@@ -638,15 +709,23 @@ function serveApi(req, res, url) {
 
   if (p === '/p/api/v1/folder_view/getFolderList') {
     const folderPath = url.searchParams.get('folderPath') || '';
-    const children = ['子目录 A', '子目录 B', '2025 归档'].map((name, i) => ({
+    const children = subFolderNames(subFolderCount).map((name) => ({
       name,
-      path: `${folderPath}/${name}`.replace('//', '/') + (i === 2 ? '' : ''),
+      path: `${folderPath}/${name}`.replace('//', '/'),
     }));
     return sendJson(res, ok({ list: children, total: children.length }));
   }
 
   if (p === '/p/api/v1/folder_view/getFileList') {
-    const entries = photos.slice(0, 45).sort((a, b) => (a.dateTime < b.dateTime ? 1 : -1));
+    // The real folder listing answers with the photo record and NOTHING else: no
+    // `additional` block, no thumbnail URLs. A client that reads its thumbnails out of that
+    // block draws a folder as a wall of black tiles — the television's "文件夹打开后，图片都是
+    // 黑屏显示" — so the mock answers in the same shape and the client has to build
+    // `/stream/p/t/{id}/{size}/{photoUUID}` from the two fields it does get.
+    const entries = photos
+      .slice(0, 45)
+      .sort((a, b) => (a.dateTime < b.dateTime ? 1 : -1))
+      .map(folderFileEntry);
     return sendJson(res, ok(listResponse(entries, url, 40)));
   }
 
@@ -839,6 +918,13 @@ function handleRequest(req, res) {
       modTime: 0,
     });
     return sendJson(res, { albumId, name, owner, total: sharedAlbums.length });
+  }
+  if (url.pathname === '/__control/subfolders') {
+    // GET /__control/subfolders?count=14 -> the next folder listing has fourteen subfolders.
+    // Past five of them the browser's block has to wrap instead of running off the screen.
+    const count = Number(url.searchParams.get('count'));
+    if (Number.isInteger(count) && count >= 0) subFolderCount = Math.min(count, 200);
+    return sendJson(res, { count: subFolderCount, names: subFolderNames(subFolderCount) });
   }
   if (url.pathname === '/__control/ping') {
     return sendJson(res, { ok: true, mode: state.mode });

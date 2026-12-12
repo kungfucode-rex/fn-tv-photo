@@ -16,6 +16,7 @@ import com.tvphoto.data.ImagePrefetcher
 import com.tvphoto.data.PreviewOriginal
 import com.tvphoto.data.SavedAccount
 import com.tvphoto.data.SessionState
+import com.tvphoto.data.SlideshowTransition
 import com.tvphoto.data.ThemeMode
 import com.tvphoto.data.UpdateCheckResult
 import com.tvphoto.data.UpdateRelease
@@ -169,6 +170,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _slideshowShuffled = MutableStateFlow(container.settings.slideshowShuffled)
     val slideshowShuffled: StateFlow<Boolean> = _slideshowShuffled.asStateFlow()
 
+    private val _slideshowTransition = MutableStateFlow(container.settings.slideshowTransition)
+    val slideshowTransition: StateFlow<SlideshowTransition> = _slideshowTransition.asStateFlow()
+
     /** How the 文件夹 section lays its folders out; toggled from that section's header. */
     private val _folderLayout = MutableStateFlow(container.settings.folderLayout)
     val folderLayout: StateFlow<FolderLayout> = _folderLayout.asStateFlow()
@@ -241,6 +245,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Whether a screensaver album is set, which is what the root's timer waits on. */
     val screenSaverSet: Boolean get() = !container.settings.screenSaverAlbumId.isNullOrBlank()
+
+    /**
+     * Whether a slideshow is running in front of the user right now.
+     *
+     * The viewer owns the running flag, but the root's 屏保相册 clock needs it. A show that is
+     * playing is not an idle television — it is exactly what the screensaver would start — and
+     * taking the screen away from it stops its music mid-photo. A debug build's screensaver
+     * fires after fifteen seconds, which is how this was reported: "背景音乐不到 20 秒就自动
+     * 停了". The flag is published by the viewer on every change and cleared when it goes.
+     */
+    private val _slideshowPlaying = MutableStateFlow(false)
+    val slideshowPlaying: StateFlow<Boolean> = _slideshowPlaying.asStateFlow()
+
+    fun setSlideshowPlaying(playing: Boolean) {
+        _slideshowPlaying.value = playing
+    }
 
     /**
      * Whether the screensaver is the thing on screen right now.
@@ -531,9 +551,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         resetContent()
                         loadTimeline()
                         loadStats()
+                        // The screensaver album's name, resolved as soon as there is a
+                        // session to ask with. This used to run from `init` alongside the
+                        // auto sign-in; `withSession` then found no current session and ran
+                        // a *second* login, which is what put the form with 正在登录 on
+                        // screen between the loading cover and the album.
+                        loadAlbums()
                     }
 
+                    // `SignedOut` is also the repository's state *before* the start-up
+                    // sign-in has begun. It must not clear the cover here or the form is
+                    // drawn under it for the whole auto-login — the "登录中" form the
+                    // television reported. The user's own [signOut] clears it.
                     SessionState.SignedOut -> loadedToken = null
+
+                    is SessionState.Failed -> _restoringSession.value = false
                     else -> Unit
                 }
             }
@@ -577,19 +609,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // on a launch the user never asked for anything unusual from.
                     Log.w(TAG, "start-up sign-in failed", t)
                 } finally {
-                    // Whatever happened, stop covering the UI: a failure leaves the
-                    // login screen with the server's own message on it.
-                    _restoringSession.value = false
+                    // A failure goes straight to the login form. A success does **not**
+                    // clear the cover here: the cover's job is to hide the form until the
+                    // signed-in screen is what the UI has actually observed, and clearing
+                    // it at this exact moment can leave one frame where the session is
+                    // still `SigningIn` — the form with 登录中 — before the album. The
+                    // root calls [finishRestoringSession] once it has composed the
+                    // signed-in screen (reported as "先展示登录界面，按钮正在登录中，一会儿
+                    // 直接进相册").
+                    if (container.sessions.state.value !is SessionState.SignedIn) {
+                        _restoringSession.value = false
+                    }
                 }
             }
         }
 
-        // The screensaver album's name, resolved against the album list the moment the app can
-        // ask for one. It has to happen without anybody opening 相册, because the timer that
-        // opens the screensaver is armed whether or not that section has ever been visited.
-        if (container.settings.hasSavedCredentials) {
-            loadAlbums()
-        }
+        // The screensaver album's name is resolved by the `SignedIn` branch of the session
+        // collector above, not here: there is no session to ask with yet, and asking here
+        // made `withSession` start a second sign-in alongside the auto one.
 
         // Ask the release page what the newest build is, once, as soon as the app is up.
         //
@@ -615,6 +652,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _restoringSession.value = false
     }
 
+    /**
+     * The signed-in screen has been composed; the start-up cover has done its job.
+     *
+     * Called from the root rather than from the sign-in coroutine on purpose. Clearing the
+     * flag in the coroutine's `finally` races the session flow into the UI: for a frame the
+     * form can be drawn with `SigningIn` still in hand, which is the "登录中" form the
+     * television saw before the album. By the time this runs, `SignedIn` is what the tree
+     * has.
+     */
+    fun finishRestoringSession() {
+        _restoringSession.value = false
+    }
+
     fun signIn(
         address: String,
         userName: String,
@@ -628,6 +678,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signOut() {
         container.sessions.signOut()
+        _restoringSession.value = false
         _stack.value = listOf(Screen.Home)
         _section.value = HomeSection.Timeline
         resetContent()
@@ -667,7 +718,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun back(): Boolean {
         val current = _stack.value
         if (current.size <= 1) return false
+        val leaving = current.last()
         _stack.value = current.dropLast(1)
+        // One screen holds `_gallery`, so walking into a subfolder overwrote the folder above
+        // it — and popping back used to leave the parent drawn with the child's heading, the
+        // child's subfolders and the child's photos, which is where pressing OK would open a
+        // photo from the folder the user had just left. Only a folder can be popped onto
+        // another folder: months, albums and people are pushed from Home, which keeps a
+        // state per section instead, and the viewer never touches `_gallery` at all.
+        val revealed = _stack.value.lastOrNull()
+        if (leaving is Screen.FolderBrowse && revealed is Screen.FolderBrowse) {
+            loadGallery(revealed)
+        }
         return true
     }
 
@@ -1050,6 +1112,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSlideshowShuffled(shuffled: Boolean) {
         container.settings.slideshowShuffled = shuffled
         _slideshowShuffled.value = container.settings.slideshowShuffled
+    }
+
+    /**
+     * What each photo does while the show holds it — still, or a slow push-in.
+     *
+     * Read back from the store like the other slideshow preferences, so what the settings
+     * row claims is what a restart will find.
+     */
+    fun setSlideshowTransition(transition: SlideshowTransition) {
+        container.settings.slideshowTransition = transition
+        _slideshowTransition.value = container.settings.slideshowTransition
     }
 
     /**

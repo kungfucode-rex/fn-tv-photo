@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -33,6 +34,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -160,7 +162,7 @@ fun GalleryScreen(viewModel: MainViewModel, screen: Screen) {
                     // navigation rather than content.
                     if (gallery.subFolders.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            SubFolderRow(
+                            SubFolderBlock(
                                 folders = gallery.subFolders,
                                 onOpen = { viewModel.openFolder(it.path, it.name) },
                                 focusRequester = fallbackFocus.takeIf { !memory.hasRestorePoint },
@@ -192,8 +194,29 @@ fun GalleryScreen(viewModel: MainViewModel, screen: Screen) {
     }
 }
 
+/**
+ * 子文件夹, wrapped over as many lines as it takes instead of scrolled sideways.
+ *
+ * A single `LazyRow` was what the television called "很长的水平滚动条": the fifth folder was
+ * already cut off at the right edge (94 of its 411 px on screen), so every folder past the
+ * fourth had to be walked to one D-pad press at a time while the photos below sat still, and
+ * nothing on screen said how many were left. A television is read downwards — this page
+ * already scrolls that way — so the chips wrap now and the whole block travels with the grid.
+ *
+ * The width is the photo column's rather than a round number of its own: this screen has
+ * 896 dp inside its 32 dp margins, which the 5-column photo grid divides into five 168 dp
+ * columns with 14 dp gaps. A chip that wide puts five on a line, so the folders sit in the
+ * same rhythm as the photos and the block is three lines instead of four for the fourteen
+ * folders the mock serves. 166 dp rather than 168 leaves the couple of dp of slack that keeps
+ * the fifth chip on the line when the available width is not an exact multiple.
+ *
+ * The block is still one grid item. The photo indices, the page-more trigger and the
+ * position memory all count it as "the header", so growing it taller costs only its own
+ * pixels — no index anywhere has to know how many lines it wraps to.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SubFolderRow(
+private fun SubFolderBlock(
     folders: List<SubFolder>,
     onOpen: (SubFolder) -> Unit,
     focusRequester: FocusRequester?,
@@ -209,9 +232,12 @@ private fun SubFolderRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(count = folders.size, key = { folders[it].path }) { index ->
-                val folder = folders[index]
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            folders.forEachIndexed { index, folder ->
                 FocusableSurface(
                     onClick = { onOpen(folder) },
                     shape = RoundedCornerShape(10.dp),
@@ -228,7 +254,7 @@ private fun SubFolderRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .width(200.dp)
+                            .width(166.dp)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                     )
                 }
@@ -257,6 +283,24 @@ private fun PhotoCell(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+
+            // An entry the server gave no thumbnail for is drawn with its own name, not as
+            // an empty tile. A wall of black tiles is what a folder whose listing carries no
+            // `additional` block looked like on the television ("图片都是黑屏显示"), and there
+            // is no console on a TV to say which URL was missing.
+            if (item.thumbnailUrl.isNullOrBlank()) {
+                Text(
+                    text = item.name,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 12.dp),
+                )
+            }
 
             Row(
                 modifier = Modifier

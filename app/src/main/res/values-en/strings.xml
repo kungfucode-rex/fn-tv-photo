@@ -83,11 +83,17 @@
     <string name="viewer_step_slow">The original has not arrived — showing the thumbnail</string>
     <string name="viewer_action_play">Play</string>
     <string name="viewer_action_pause">Pause</string>
+    <!-- Over a video that is not playing: the viewer no longer starts one by itself. -->
+    <string name="viewer_video_play_hint">Press OK to play</string>
+    <string name="viewer_video_playing_hint">Playing · press ↑ to rewind or fast-forward</string>
+    <string name="viewer_video_seek_hint">← 10 s back · OK %1$s · 10 s forward →</string>
     <string name="viewer_interval_option">%1$ds</string>
     <string name="viewer_interval_label">Interval</string>
     <string name="viewer_order_label">Order</string>
     <string name="viewer_order_sequential">In order</string>
     <string name="viewer_order_shuffle">Shuffle</string>
+    <string name="slideshow_transition_none">None</string>
+    <string name="slideshow_transition_zoom">Zoom</string>
     <string name="viewer_added">%1$d new</string>
     <string name="viewer_removed">%1$d removed</string>
     <string name="viewer_list_changed">%1$d new · %2$d removed</string>
@@ -186,14 +192,17 @@
     <string name="screen_saver_none">None</string>
     <string name="screen_saver_none_hint">Turn the screensaver album off</string>
 
-    <!-- Slideshow. The same preferences the viewer's 幻灯片 row edits - one interval and one
-         order, two doors. The viewer is where they are usually changed, but a slideshow is
-         often set up before anyone is looking at a photo, and reaching that row means
-         opening a picture and pressing 幻灯片 first. -->
+    <!-- Slideshow. The interval and the order are the same preferences the viewer's 幻灯片
+         row edits - two doors. The transition lives only here: the viewer's row has no sixth
+         slot for it without squeezing the photo's own details. The viewer is where the first
+         two are usually changed, but a slideshow is often set up before anyone is looking at
+         a photo, and reaching that row means opening a picture and pressing 幻灯片 first. -->
     <string name="settings_slideshow_interval_hint">How long each photo stays on screen.</string>
     <string name="settings_slideshow_order_hint">In order walks the list; shuffle draws from every photo. A show only ever plays photos — videos are stepped over.</string>
+    <string name="settings_slideshow_transition">Transition</string>
+    <string name="settings_slideshow_transition_hint">None keeps the photo still and cuts straight to the next. Zoom pushes in slowly, drifts in a random direction, and dissolves one photo into the next.</string>
     <string name="settings_slideshow_music">Background music</string>
-    <string name="settings_slideshow_same_hint">The same value as the 幻灯片 control bar in the viewer; changing it in either place changes both.</string>
+    <string name="settings_slideshow_same_hint">The interval and the order are the same values as the 幻灯片 control bar in the viewer; changing them in either place changes both.</string>
 
     <!-- Update check. Every value here is a state of one row, because a television has
          no second way in: no dialog to dismiss and nothing that can be typed. -->

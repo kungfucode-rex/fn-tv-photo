@@ -354,6 +354,11 @@ class FnApi(private val http: FnHttpClient) {
     private fun parseMedia(baseUrl: String, json: JSONObject): MediaItem {
         val thumbnail = json.optJSONObject("additional")?.optJSONObject("thumbnail")
         val isVideo = json.optString("category").equals("video", ignoreCase = true)
+        val isLivePhoto = json.optInt("isLive", 0) == 1
+        val id = json.optLong("id", 0L)
+        // Present on every listing, and the only half of a thumbnail URL that a folder's
+        // file list gives — see `FnStreamUrl`.
+        val uuid = json.optString("photoUUID")
 
         // Prefer the medium tier: it is ~1920px, which is right for a TV grid and
         // still cheap on a LAN. `l` is not served by current firmware.
@@ -363,13 +368,21 @@ class FnApi(private val http: FnHttpClient) {
         }
 
         return MediaItem(
-            id = json.optLong("id", 0L),
-            name = json.optString("fileName"),
+            id = id,
+            name = json.optString("fileName").ifBlank {
+                json.optString("filePath").trimEnd('/').substringAfterLast('/')
+            },
             isVideo = isVideo,
-            isLivePhoto = json.optInt("isLive", 0) == 1,
-            thumbnailUrl = absoluteUrl(baseUrl, thumbRelative),
-            fullUrl = absoluteUrl(baseUrl, thumbnail?.optString("originalUrl")),
-            videoUrl = absoluteUrl(baseUrl, thumbnail?.optString("videoUrl")),
+            isLivePhoto = isLivePhoto,
+            // The folder listing sends no URLs at all, so the identity in the record is
+            // what addresses the same stream its ready-made URLs would have pointed at.
+            // Without this a folder's photos had no thumbnail and drew as black tiles.
+            thumbnailUrl = absoluteUrl(baseUrl, thumbRelative)
+                ?: FnStreamUrl.rendition(baseUrl, id, uuid, "m"),
+            fullUrl = absoluteUrl(baseUrl, thumbnail?.optString("originalUrl"))
+                ?: FnStreamUrl.rendition(baseUrl, id, uuid, "o"),
+            videoUrl = absoluteUrl(baseUrl, thumbnail?.optString("videoUrl"))
+                ?: if (isVideo || isLivePhoto) FnStreamUrl.video(baseUrl, id) else null,
             takenAt = json.optString("dateTime").ifBlank { json.optString("photoDateTime") }
                 .ifBlank { null },
             width = json.optInt("width", 0),

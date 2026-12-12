@@ -67,8 +67,10 @@ Viewing:
   are looking at is the **original** or a **thumbnail**; when it is a thumbnail an **原图**
   button appears in the corner and fetches full quality for that one photo, without changing the
   setting.
-- **Video and Live Photos** — video streams with seekable scrubbing; Live Photos carry a badge
-  and play their moving part.
+- **Video and Live Photos** — a video does **not** start by itself: it opens on its own still
+  with a play mark, and OK starts it. Its info band (↑) is a transport bar, where ← / → rewind
+  and fast-forward ten seconds and OK plays/pauses; the stream scrubs and is never cached.
+  Live Photos carry a badge and play their moving part.
 - **It remembers where you were** — leaving a photo returns to that photo in the grid, leaving a
   grid returns to that month, and so on up.
 
@@ -80,6 +82,17 @@ Slideshow:
   Slideshow** both edit the interval (3/5/8/15/30 s) and the order (in order / shuffle);
   changing it in either place changes both. The music is ticked from the viewer's track list and
   from the music screen, and both write the same stored selection.
+- **The transition is none by default** — the photo stays still and the next one cuts straight
+  in. Set it to **zoom** in **Settings → Slideshow** and each photo keeps pushing in slowly: an
+  8-second interval grows it by about 6%, and if the next photo is not ready yet the move
+  carries on instead of stopping, up to about 18%. Each photo also drifts slowly in a random
+  direction rather than always growing from the centre, and the outgoing photo dissolves into
+  the incoming one over about a second instead of cutting. A portrait photo's side bars are
+  not black: they are a soft gradient made from two colours sampled from the same
+  photograph, keeping its background colour without showing its contents. Pausing
+  freezes the picture where it is; continuing pushes on from there. It belongs to the
+  slideshow — paging by hand does not zoom. It has one door only: the viewer's control row is
+  already five controls wide beside the photo's name, date and size.
 - **Background music under the slideshow** — starts with the show, loops the ticked tracks in
   list order, stops with the show. **One** track ships inside the APK, because a soundtrack has
   to start the instant the show does.
@@ -185,9 +198,9 @@ Settings and the rest:
 | Key | Timeline / albums / folders | Viewer |
 | --- | --- | --- |
 | D-pad | Move focus | — |
-| ← / → | — | Previous / next photo; once a row is open (the slideshow settings row, or 图评's three switches), or when the corner holds two or more buttons, these walk those controls instead |
-| ↑ / ↓ | — | Show / hide the info band; once open, ↑/↓ walk the corner controls: 原图 → 图评 → 幻灯片 → close the band; on a selected setting control they change its value |
-| OK | Open the focused item | Start / pause the slideshow (play/pause for video); with the band open, operate the highlighted control |
+| ← / → | — | Previous / next photo; on a video with its transport bar open, rewind / fast-forward ten seconds; once a row is open (the slideshow settings row, or 图评's three switches), or when the corner holds two or more buttons, these walk those controls instead |
+| ↑ / ↓ | — | Show / hide the info band; once open, ↑/↓ walk the corner controls: 原图 → 图评 → 幻灯片 → close the band; on a selected setting control they change its value. On a video the band is a transport bar (progress, clock, keys), and ↓ closes it |
+| OK | Open the focused item | Start / pause the slideshow; on a video, play / pause (the first press plays); with the band open, operate the highlighted control |
 | Back | Up one level | Close the open row if there is one, otherwise leave the viewer |
 | Back ×2 | Exit the app (at the top level) | — |
 

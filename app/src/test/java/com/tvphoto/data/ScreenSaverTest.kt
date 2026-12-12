@@ -12,6 +12,9 @@ import org.junit.Test
  * is the screensaver. Getting it wrong is not a crash — it is a badge on the wrong album, or a
  * long press that offers 设为屏保相册 on the album that is already set — which is exactly the
  * kind of fault that survives a build and a screenshot.
+ *
+ * The last rule here is the one the television found: a running slideshow outranks the idle
+ * clock, because replacing the show with the screensaver stops its music mid-photo.
  */
 class ScreenSaverTest {
 
@@ -53,5 +56,43 @@ class ScreenSaverTest {
     @Test
     fun `the idle timeout is five minutes`() {
         assertTrue(SCREEN_SAVER_IDLE_MILLIS == 300_000L)
+    }
+
+    /**
+     * The idle clock's gate. The `slideshowPlaying` line is the bug that got here from a
+     * television: the screensaver album must not replace a show somebody started, because the
+     * show's viewer is disposed and its background music stops with it — reported as
+     * "背景音乐不到 20 秒就自动停了" from a debug build whose clock is fifteen seconds.
+     */
+    @Test
+    fun `a running slideshow, an album already playing, and no album all stay idle`() {
+        assertTrue(
+            shouldStartScreenSaver(
+                albumSet = true,
+                screenSaverActive = false,
+                slideshowPlaying = false,
+            ),
+        )
+        assertFalse(
+            shouldStartScreenSaver(
+                albumSet = false,
+                screenSaverActive = false,
+                slideshowPlaying = false,
+            ),
+        )
+        assertFalse(
+            shouldStartScreenSaver(
+                albumSet = true,
+                screenSaverActive = true,
+                slideshowPlaying = false,
+            ),
+        )
+        assertFalse(
+            shouldStartScreenSaver(
+                albumSet = true,
+                screenSaverActive = false,
+                slideshowPlaying = true,
+            ),
+        )
     }
 }

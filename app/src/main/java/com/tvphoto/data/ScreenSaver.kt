@@ -33,3 +33,20 @@ const val SCREEN_SAVER_IDLE_MILLIS = 5 * 60 * 1000L
  */
 fun isScreenSaverAlbum(albumId: Long, screenSaverAlbumId: String?): Boolean =
     !screenSaverAlbumId.isNullOrBlank() && screenSaverAlbumId == albumId.toString()
+
+/**
+ * Whether the idle clock may start the screensaver now.
+ *
+ * Three noes, and they are different questions. No album set means the feature is off. A
+ * screensaver already playing means this is the second trigger while the first is still
+ * loading. A slideshow already running means the television is not idle at all — the user
+ * started the very thing the screensaver would start, and taking the screen away from it
+ * stops its music mid-photo. That last one was missing until a report of "背景音乐不到 20 秒
+ * 就自动停了": the debug build's fifteen-second clock was opening the screensaver album over
+ * a show that was being watched, and the show's music stopped with the disposed viewer.
+ */
+fun shouldStartScreenSaver(
+    albumSet: Boolean,
+    screenSaverActive: Boolean,
+    slideshowPlaying: Boolean,
+): Boolean = albumSet && !screenSaverActive && !slideshowPlaying

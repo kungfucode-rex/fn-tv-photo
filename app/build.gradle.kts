@@ -11,7 +11,7 @@ plugins {
  * BuildConfig.VERSION_NAME) and the APK's file name, so bumping it here also renames
  * the artifact that gets published.
  */
-val appVersionName = "1.5.11"
+val appVersionName = "1.5.27"
 android {
     namespace = "com.tvphoto"
     compileSdk = 36
@@ -373,7 +373,113 @@ android {
         // Two guards, so a refusal costs one request instead of one per photo: once per code
         // per session, and — because a pinned `TUPING_BASE_URL` refuses every code at once —
         // once per session for the whole server.
-        versionCode = 37
+        // 38 is 1.5.12, which is 37 with one slideshow preference: 效果, 无 by default or
+        // 放大, where each photo grows 8% over its own stay so the person in it seems to come
+        // slowly towards the sofa. It lives only in 设置 → 幻灯片设置, not in the viewer's
+        // 幻灯片 row: that row holds five controls beside the photo's name, date and size, and
+        // a sixth pushed the details onto a second line. The scale is applied above both photo
+        // layers so a thumbnail handing over to its original does not restart from 1.0;
+        // pausing freezes the picture where it stopped, and paging by hand never zooms.
+        // 39 is 1.5.13, which is 38 after the television used it: "放大有点快了，图片放大后
+        // 就静止了，剩下的时间就不动了". 1.5.12 grew the photo 8% over one interval and
+        // stopped there, but a photo's visible stay is longer than its interval — the next
+        // picture is only requested at the interval, and this one stays until that arrives
+        // (up to STEP_PATIENCE_MAX_MS) and while a comment holds it. The same small move is
+        // now spread over three intervals plus those six seconds: 12% in total, about half
+        // as fast per interval, and still moving while the show waits for the next photo.
+        // Pause, manual paging and 无 are unchanged.
+        // 40 is 1.5.14, which is 39 after the television reported the other half: "背景音乐
+        // 你放个不到20秒钟它就自动停了". The debug build's 屏保相册 clock is fifteen seconds
+        // and it only knew about key presses, not about a show: it opened the screensaver
+        // album over the running show, disposed the viewer and stopped the music with it.
+        // The viewer now publishes slideshowPlaying and the root's clock refuses to start
+        // while it is true; pausing or stopping the show starts the idle wait again.
+        // 41 is 1.5.15, which is 40 with the 放大 effect made less like a cut and less like
+        // a metronome: "下一张图片瞬间出来，感觉很突兀" and "全部从中心放大感觉太单一了".
+        // A step now dissolves the incoming photo in over the outgoing one for a second,
+        // and each photo draws a random direction to drift in while it grows. The drift only
+        // uses part of the margin the scale creates, so it cannot pull the photo off the
+        // screen. 无 is still a cut and still does not move.
+        // 42 is 1.5.16, which is 41 built as a release so the television can test it: the
+        // debug package's fifteen-second 屏保相册 makes a slideshow awkward to watch, while
+        // the release clock is the five minutes a household actually gets. The code is 41's:
+        // 放大 paces over three intervals, drifts in a random direction, dissolves into the
+        // next photo, and a running show is no longer interrupted by the screensaver.
+        // 43 is 1.5.17, which is 42 after the television found two things: the information
+        // band opened but was drawn under the photo — the zIndex that keeps the two photo
+        // layers in order had lifted the front one above the band as well — and the 12% move
+        // (4% per interval) was too slow. The zIndex now lives in a box of its own, so it
+        // orders only the two layers, and the move is 18% over three intervals (6% per
+        // interval), between the first build's 8% and 1.5.15's 4%.
+        // 44 is 1.5.18, which is 43 after the television played a portrait photo after a
+        // landscape one: the outgoing photo stayed opaque under the new one for the whole
+        // stay, so the portrait's side bars kept showing the landscape behind it. The
+        // outgoing layer now leaves after the dissolve — at once when the step does not
+        // dissolve — and 43's information band, QR and faster move are unchanged.
+        // 45 is 1.5.19, which is 44 with a portrait photo's side bars filled: the black is
+        // now the same photograph, decoded at 64 px, stretched across the screen and frosted.
+        // Only a picture that really leaves bars gets the backdrop, and the foreground stays
+        // ContentScale.Fit; a 16:9 still on a 16:9 screen pays nothing for it.
+        // 46 is 1.5.20, which is 45 with the frosted bars made stronger: the television
+        // could still read the details behind the portrait ("太轻了，完全可以看到后面的细节").
+        // The backdrop is now decoded at 16 px instead of 64, blurred at 48 dp instead of
+        // 28, and dimmed to 45% instead of 35%, so only its colour remains.
+        // 47 is 1.5.21, which is 46 with the television's next two reports: the frosted bars
+        // still showed a face ("完全可以看清人脸，很强很强"), so the backdrop is decoded at 4
+        // px, blurred at 64 dp and dimmed to 55%; and start-up flashed the login form with
+        // 正在登录 because `loadAlbums()` ran a second login before the cover was down. The
+        // cover now waits for the signed-in screen, and the album list loads after SignedIn.
+        // 48 is 1.5.22, which is 47 after the television still read a face in the frosted
+        // bars and asked for the emulator to be tested before the next build. The backdrop
+        // is now a 2×2 FillBounds colour sample — no face can survive that decode — blurred
+        // at 64 dp and dimmed to 60%. It was checked on the emulator with a temporary
+        // portrait before this release, not after.
+        // 49 is 1.5.23, which is 48 after FillBounds showed the whole portrait stretched
+        // sideways ("人……被拉横着拉胖了"). `AsyncImage` had overridden the 2×2 request size
+        // with the layout size, so the backdrop was the full photo. The backdrop is now two
+        // colours averaged from an 8×8 ImageLoader sample and drawn as a gradient; no decode
+        // size can put the person back. Checked on the emulator before release.
+        // 50 is 1.5.24, which is 49 after the television opened a folder that holds more
+        // subfolders than fit on one line: "文件夹浏览模式下，子文件夹都平铺在第一行，有很长的
+        // 水平滚动条，很不友好". The block of subfolders was a horizontally scrolling row of
+        // 200 dp chips; on a 1080p television four of them fit and the fifth was already cut
+        // off at the edge — 94 of its 411 px —, so every folder past the fourth had to be
+        // walked to with the D-pad while the photos below sat unreachable, and nothing on
+        // screen said how many were left. The chips are a wrapping FlowRow now — five 166 dp
+        // chips per line, the same rhythm as the five photo columns — so the block is read
+        // downwards with the rest of the page. It stays one grid item, which is why the photo
+        // indices, the page-more trigger and the position memory needed no change at all.
+        // 51 is 1.5.25, which is 50 with the other half of the folder browser: walking into a
+        // subfolder and pressing Back used to put the parent's screen over the child's
+        // gallery. `_gallery` is one state for the whole app, so the heading, the subfolders
+        // and the photos all still belonged to the folder that had just been left — pressing
+        // OK there opened a picture from it. Popping a folder onto another folder now reloads
+        // the revealed one (its cached copy at once, then a re-check, exactly as entering it
+        // does); nothing else on the stack needs it, because months, albums and people hang
+        // off Home, which keeps its own state per section.
+        // 52 is 1.5.26, which is 51 after the television opened a folder on its own NAS and
+        // got a grid of black tiles: "文件夹打开后，图片都是黑屏显示，没内容". The folder was fine.
+        // `folder_view/getFileList` answers with the photo record and **no `additional`
+        // block**, while every other listing sends ready-made `additional.thumbnail.*`
+        // URLs — and the parser read only those. A folder's photos therefore arrived with no
+        // thumbnail and drew as empty tiles. The URLs are built now from the two halves the
+        // record does carry, `id` and `photoUUID`: `/p/api/v1/stream/p/t/{id}/{size}/{uuid}`
+        // for the stills, `/p/api/v1/stream/v/{id}` for a video or a Live Photo's clip. That
+        // is the same route the ready-made URLs point at, and what another client working
+        // against real NAS boxes builds by hand. Verified on the real NAS — the same folder
+        // went from 60 empty tiles to 60 photographs — and the mock now answers a folder
+        // listing in that shape, so this cannot come back quietly.
+        // 53 is 1.5.27, which is 52 after the television asked for two things about video:
+        // "当浏览到视频的时候视频自动播放，改成手动播放", and then "看视频，得有快进快退，暂停播放的
+        // 功能吧，要不然一直等播放完？". A video no longer starts itself — the screen opens on
+        // the video's own still with one play mark over it ("按 OK 播放"), OK starts, pauses
+        // and restarts it, and the stream is not opened at all until that first press, so
+        // browsing a folder of videos costs one thumbnail each. The info band on a video is
+        // a transport bar (progress line, clock, and the keys); with it open left/right
+        // scrub ten seconds a press and a held key repeats, while with it closed they still
+        // page, because paging is this app's one browsing gesture and a video should not
+        // take it away.
+        versionCode = 53
         versionName = appVersionName
 
         // How long the app may sit untouched before the 屏保相册 starts playing. The release

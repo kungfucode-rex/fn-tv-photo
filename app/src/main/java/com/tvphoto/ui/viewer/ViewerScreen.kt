@@ -1,16 +1,21 @@
 package com.tvphoto.ui.viewer
 
 import android.app.Activity
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -24,15 +29,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,19 +54,26 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -67,10 +82,17 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.toBitmap
 import com.tvphoto.R
 import com.tvphoto.data.ImagePrefetcher
 import com.tvphoto.data.SettingsStore
+import com.tvphoto.data.SlideshowMotion
+import com.tvphoto.data.SlideshowTransition
+import com.tvphoto.data.slideshowMotion
 import com.tvphoto.data.review.DanmakuLevel
 import com.tvphoto.data.review.PhotoIdentity
 import com.tvphoto.data.review.ReviewCandidate
@@ -98,6 +120,8 @@ import com.tvphoto.ui.components.mediaSubtitle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.random.Random
 
 @Composable
@@ -126,6 +150,7 @@ fun ViewerScreen(
     val items = gallery.items.valueOrNull.orEmpty()
     val slideshowSeconds by viewModel.slideshowSeconds.collectAsStateWithLifecycle()
     val slideshowShuffled by viewModel.slideshowShuffled.collectAsStateWithLifecycle()
+    val slideshowTransition by viewModel.slideshowTransition.collectAsStateWithLifecycle()
     val previewOriginal by viewModel.previewOriginal.collectAsStateWithLifecycle()
     val selectedMusic by viewModel.slideshowMusic.collectAsStateWithLifecycle()
 
@@ -252,7 +277,16 @@ fun ViewerScreen(
     // would be a lie if some of the arrows were the show's.
     var slideshowQueued by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
-    var videoPlaying by remember { mutableStateOf(true) }
+    // A video is not played until somebody asks for it — see the effect below and
+    // [VideoPlayHint]. `videoStarted` is whether the player has been built at all: until the
+    // first press the screen is the video's own still, which costs one thumbnail, and the
+    // stream is never opened.
+    var videoPlaying by remember { mutableStateOf(false) }
+    var videoStarted by remember { mutableStateOf(false) }
+
+    // Where the transport bar's seek goes. Created here and attached by [VideoPlayer] for as
+    // long as one is composed, so it is null-safe on a video nobody has started yet.
+    val videoHandle = remember { VideoHandle() }
     var showInfo by remember { mutableStateOf(false) }
 
     // Bumped when a queued photo is given up rather than shown.
@@ -317,6 +351,126 @@ fun ViewerScreen(
     val currentId = layerIds[frontLayer] ?: items.first().id
     val currentIndex = indexById[currentId] ?: positionHint.coerceIn(0, items.lastIndex)
     val current = items.getOrNull(currentIndex) ?: items.first()
+
+    // How wide the window is, for deciding whether a photo will leave side bars. The
+    // decoded image's own aspect is what actually matters — see [PhotoLayer] — but the
+    // comparison needs the window's shape.
+    val screenAspect = LocalConfiguration.current.let { configuration ->
+        if (configuration.screenHeightDp > 0) {
+            configuration.screenWidthDp.toFloat() / configuration.screenHeightDp
+        } else {
+            16f / 9f
+        }
+    }
+
+    /**
+     * The camera move the show's 效果 setting asks for, as progress through the move (0..1).
+     *
+     * Held here rather than inside [PhotoLayer] so that it belongs to the *photo* and not
+     * to a layer: when a step starts on the thumbnail and the original lands a moment
+     * later, the picture swaps layers without changing, and progress living on a layer
+     * would restart at 0 at that swap — a visible flick backwards in the middle of the stay.
+     *
+     * The move is deliberately much longer than one interval — see [SLIDESHOW_ZOOM_SPAN].
+     * A photo's *visible* stay is not the interval: the show asks for the next picture when
+     * the interval is up and keeps this one on screen until that picture is decoded, and a
+     * danmaku arrival can hold it for longer still. A move that ended with the interval
+     * therefore finished early and left the photo sitting still for the rest of its stay —
+     * reported as "放大有点快了，图片放大后就静止了，剩下的时间就不动了".
+     *
+     * Each photo draws its own direction, so the move is not the same push from the centre
+     * every time — see [slideshowMotion]. The photo that is fading out keeps the direction
+     * and progress it had when it lost the front; only the incoming one gets a new angle.
+     *
+     * Pausing cancels it where it is — a paused photo should freeze rather than spring back
+     * — and continuing pushes on from there. Opening the settings row holds the show's
+     * interval, so it holds the move with it: nobody is looking at the picture while they
+     * are reading the row.
+     */
+    val zoomProgress = remember { Animatable(0f) }
+
+    // Which photo the progress belongs to, and the direction it drifts in. Needed because a
+    // pause is not a photo change: while the show is held, a manual page turn has to put the
+    // new picture up at 1.0, but pausing *this* picture must keep it exactly where it stopped.
+    var zoomedPhoto by remember { mutableStateOf<Long?>(null) }
+    var zoomAngle by remember { mutableFloatStateOf(0f) }
+
+    // The photo that is fading out, frozen where its move had got to when it lost the front.
+    // Freezing it is what keeps the dissolve from also sliding the old picture away.
+    var previousPhotoId by remember { mutableStateOf<Long?>(null) }
+    var previousProgress by remember { mutableFloatStateOf(0f) }
+    var previousAngle by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(currentId, slideshowTransition, slideshowRunning, slideshowRowOpen) {
+        if (zoomedPhoto != currentId) {
+            previousPhotoId = zoomedPhoto
+            previousProgress = zoomProgress.value
+            previousAngle = zoomAngle
+            // A full turn, so the drift can be any direction. Chosen once per photo.
+            zoomAngle = Random.nextFloat() * 2f * PI.toFloat()
+            zoomedPhoto = currentId
+            zoomProgress.snapTo(0f)
+        }
+        when {
+            // 无 is a snap rather than a short animation: it is what the photo should look
+            // like for the whole stay, including a stay that was already half-way through
+            // a push-in when the setting changed.
+            !slideshowTransition.zooms -> zoomProgress.snapTo(0f)
+            !slideshowRunning || slideshowRowOpen -> Unit
+            else -> zoomProgress.animateTo(
+                targetValue = 1f,
+                // Linear, not eased: this is a camera move, not an arrival. An easing
+                // curve makes the first second the fast one and the rest a crawl,
+                // which reads as a zoom that overshot rather than as someone nearing.
+                animationSpec = tween(
+                    durationMillis = slideshowSeconds * 1000 * SLIDESHOW_ZOOM_SPAN +
+                        StayExtension.MAX_EXTRA_MS.toInt(),
+                    easing = LinearEasing,
+                ),
+            )
+        }
+    }
+
+    /**
+     * The opacity each layer is heading for, and a counter that forces one back to zero.
+     *
+     * The incoming front layer fades in from 0; the one it replaces stays at 1 underneath
+     * and is only made transparent once it is pointed at the next photo, out of sight.
+     * Fading both at once would let the black window through at the half-way point — two
+     * layers at 0.5 over black leave a quarter of the screen dark.
+     *
+     * The counter is the part that is easy to miss. A back layer may already be at 1 — it
+     * held the original of the photo on screen, say — and pointing it at the next photo and
+     * bringing it forward happen in the same few milliseconds when that photo is already
+     * prefetched. Setting its target to 0 and then to 1 that quickly animates from 1 to 1,
+     * which is an instant cut; [layerEpochs] recreates the alpha at 0 on the repoint, so
+     * the fade-in that follows really starts from nothing.
+     */
+    var layerAlphas by remember { mutableStateOf(listOf(1f, 0f)) }
+    var layerEpochs by remember { mutableStateOf(listOf(0, 0)) }
+
+    /** Whether a step is allowed to dissolve rather than cut. */
+    val crossfadePhotos = slideshowRunning && slideshowTransition.zooms
+
+    fun setLayerAlpha(layer: Int, alpha: Float) {
+        layerAlphas = layerAlphas.toMutableList().also { it[layer] = alpha }
+    }
+
+    fun resetLayerAlpha(layer: Int) {
+        layerAlphas = layerAlphas.toMutableList().also { it[layer] = 0f }
+        layerEpochs = layerEpochs.toMutableList().also { it[layer]++ }
+    }
+
+    // The photo that is no longer in front stays opaque under the new one only for the
+    // length of the dissolve, and then leaves. Without this it stays there for the whole
+    // stay, and a portrait photo's letterbox bars show the landscape that came before it —
+    // reported as "竖版的两边会漏出前一张照片". A step that is not dissolving has no reason
+    // to keep it at all, so it goes at once.
+    LaunchedEffect(frontLayer, crossfadePhotos) {
+        val outgoing = 1 - frontLayer
+        if (crossfadePhotos) delay(CROSSFADE_MILLIS + 100L)
+        resetLayerAlpha(outgoing)
+    }
 
     /**
      * The list the viewer holds is only what the grid had loaded — one page of sixty, and
@@ -398,7 +552,9 @@ fun ViewerScreen(
      *
      * Not the same question as [reviewDisabled], which is about *this* photo: that one answers
      * HIDDEN for a video too. The slideshow's switch belongs to the show rather than to the
-     * picture, so it has to stay reachable while a video is on screen — hence `isVideo = false`.
+     * picture, so it is not tied to the picture in front of you — hence `isVideo = false`. (A
+     * video's band is the transport bar and does not offer the row; the switch is one photo
+     * away, and a show that is running has photos in it.)
      *
      * Asked as the same `reviewDecision` the layer itself obeys, rather than by reading
      * `serverUrl` here: one judgement, one place, and "no server" and "mode 关" cannot drift
@@ -439,6 +595,24 @@ fun ViewerScreen(
      * closes it.
      */
     val cornerRow = showInfo && !slideshowRowOpen && available.size > 1
+
+    /**
+     * The band on a video is a transport bar rather than the corner's buttons.
+     *
+     * A video has nothing for 原图 or 扫码评论 to do, so the corner row would hold one button
+     * and left/right would page the list underneath a clip somebody is watching. With the
+     * band open on a video they scrub instead — ten seconds a press, and a held key repeats,
+     * which is the "快进快退" a person actually asked for (not a button to walk to and press
+     * once per ten seconds).
+     */
+    val videoBand = showInfo && current.isVideo && !slideshowRowOpen
+
+    /**
+     * ...but only once the player exists. Before the first OK the screen is the video's
+     * still, and the arrows still browse the list exactly as they do on a photo: nothing has
+     * been started, so there is nothing to scrub.
+     */
+    val videoTransport = videoBand && videoStarted
 
     /**
      * True while the picture on screen has not been decoded yet, which is the viewer
@@ -557,6 +731,18 @@ fun ViewerScreen(
     }
 
     /**
+     * Puts [layer] in front and makes it opaque over the photo that is leaving.
+     *
+     * The alpha target is set here rather than left to each caller so that every path that
+     * brings a layer forward — a completed step, an original arriving, the first photo —
+     * gets the same fade-in. The layer leaving stays opaque underneath; see [layerAlphas].
+     */
+    fun bringForward(layer: Int) {
+        setLayerAlpha(layer, 1f)
+        frontLayer = layer
+    }
+
+    /**
      * Gives up the whole queue and makes [id] — the photo the pointer was walked to — the
      * one on screen.
      *
@@ -576,7 +762,7 @@ fun ViewerScreen(
         // The fallback was about *this* step. Whatever asks for this entry next starts from
         // the top tier again.
         downgraded = null
-        frontLayer = 1 - frontLayer
+        bringForward(1 - frontLayer)
     }
 
     /**
@@ -613,6 +799,10 @@ fun ViewerScreen(
         layerIds = layerIds.toMutableList().also { it[layer] = id }
         layerUrls = layerUrls.toMutableList().also { it[layer] = url }
         loadedUrls = loadedUrls.toMutableList().also { it[layer] = null }
+        // A layer being loaded for a later step is out of sight: it may only show through
+        // when it is brought forward and fades in. The visible layer is deliberately not
+        // blanked this way — the slow-original fallback repoints it while it is on screen.
+        if (layer != frontLayer) resetLayerAlpha(layer)
         // A fresh request for a file deserves a fresh spinner.
         if (url != null) failedUrls = failedUrls - url
     }
@@ -703,7 +893,7 @@ fun ViewerScreen(
             // The entry is at full size now: the fallback that put its thumbnail up is
             // spent, and the next thing to look at it should ask for the original again.
             downgraded = null
-            frontLayer = back
+            bringForward(back)
             return@LaunchedEffect
         }
         if (!pointed) pointLayerAt(back, wanted, url)
@@ -858,6 +1048,18 @@ fun ViewerScreen(
             layerUrls =
                 layerUrls.mapIndexed { layer, url -> if (replaced[layer]) fallbackUrl else url }
             loadedUrls = loadedUrls.mapIndexed { layer, url -> if (replaced[layer]) null else url }
+            // A replaced photo must not show through: the front layer stays opaque, and the
+            // hidden one is reset to transparent for whatever it is asked for next.
+            layerAlphas = layerAlphas.mapIndexed { layer, alpha ->
+                when {
+                    !replaced[layer] -> alpha
+                    layer == frontLayer -> 1f
+                    else -> 0f
+                }
+            }
+            layerEpochs = layerEpochs.mapIndexed { layer, epoch ->
+                if (replaced[layer] && layer != frontLayer) epoch + 1 else epoch
+            }
         }
     }
 
@@ -1018,8 +1220,18 @@ fun ViewerScreen(
         }
     }
 
-    // Videos always start playing when they become the visible item.
-    LaunchedEffect(currentIndex) { videoPlaying = true }
+    // A video waits for a press.
+    //
+    // It used to start the moment it became the visible item, which is what browsing onto
+    // one means today: a file decides to talk — a friend's voice, a child on a beach — in a
+    // room where nobody asked for sound, and the only way to stop it was to find OK first.
+    // Now the screen holds the video's still with one obvious thing to press; OK starts it,
+    // pauses it, and starts it again. Paging away and back leaves it paused, which is also
+    // what makes "browse to a video" quiet by contract rather than by luck.
+    LaunchedEffect(currentIndex) {
+        videoPlaying = false
+        videoStarted = false
+    }
 
     // Handing the photo over is what makes the layer follow the picture.
     //
@@ -1104,6 +1316,14 @@ fun ViewerScreen(
     val pausedLabel = stringResource(R.string.viewer_paused)
     val playLabel = stringResource(R.string.viewer_action_play)
     val pauseLabel = stringResource(R.string.viewer_action_pause)
+    // What a video's band says. The seek hint names the key as well as the distance, because
+    // nothing else on screen would tell anybody that the arrows scrub now rather than page.
+    val videoStartHint = stringResource(R.string.viewer_video_play_hint)
+    val videoSeekHint = stringResource(
+        R.string.viewer_video_seek_hint,
+        if (videoPlaying) pauseLabel else playLabel,
+    )
+    val videoPlayingHint = stringResource(R.string.viewer_video_playing_hint)
     val intervalLabels = SettingsStore.INTERVAL_OPTIONS.map {
         stringResource(R.string.viewer_interval_option, it)
     }
@@ -1129,8 +1349,12 @@ fun ViewerScreen(
     /** OK with the info hidden, and the settings row's play control, share this. */
     fun togglePlayback() {
         if (current.isVideo) {
+            // The first press builds the player; from then on it is the same play/pause
+            // the screen always had. Starting says where the rest of the controls are —
+            // on a television the alternative is a feature nobody finds.
+            videoStarted = true
             videoPlaying = !videoPlaying
-            notify(if (videoPlaying) playingLabel else pausedLabel)
+            notify(if (videoPlaying) videoPlayingHint else pausedLabel)
         } else {
             slideshowRunning = !slideshowRunning
             notify(if (slideshowRunning) playingLabel else pausedLabel)
@@ -1292,11 +1516,20 @@ fun ViewerScreen(
         if (musicListOpen) musicListOpen = false else closeSettings()
     }
 
+    // The root's 屏保相册 clock must not fire over a show somebody is watching: a show is
+    // already the thing the screensaver does, and taking the screen away stops its music
+    // mid-photo (a debug build's screensaver fires after fifteen seconds, which is how that
+    // was reported). The viewer owns the flag; the root only reads it.
+    LaunchedEffect(slideshowRunning) { viewModel.setSlideshowPlaying(slideshowRunning) }
+
     // Whatever ends the viewer ends the music with it: the show itself may still be
     // "running" as far as this screen's state is concerned, and nothing would ever come
     // back to stop it.
     DisposableEffect(Unit) {
-        onDispose { viewModel.stopSlideshowMusic() }
+        onDispose {
+            viewModel.setSlideshowPlaying(false)
+            viewModel.stopSlideshowMusic()
+        }
     }
 
     Box(
@@ -1353,6 +1586,7 @@ fun ViewerScreen(
                         when {
                             inMusicList -> Unit
                             inSlideSettings -> stepRow(-1)
+                            videoTransport -> videoHandle.seekBy(-VIDEO_SEEK_STEP_MS)
                             cornerRow -> mainFocus = stepCorner(mainFocus, -1, canLoadOriginal, canScan, reviewDisabled)
                             else -> queueStep(-1)
                         }
@@ -1363,6 +1597,7 @@ fun ViewerScreen(
                         when {
                             inMusicList -> Unit
                             inSlideSettings -> stepRow(+1)
+                            videoTransport -> videoHandle.seekBy(+VIDEO_SEEK_STEP_MS)
                             cornerRow -> mainFocus = stepCorner(mainFocus, +1, canLoadOriginal, canScan, reviewDisabled)
                             else -> queueStep(1)
                         }
@@ -1418,6 +1653,10 @@ fun ViewerScreen(
                             // shortcut it has always been.
                             !showInfo -> togglePlayback()
 
+                            // A video's band has no button of its own to press: OK is the
+                            // transport's play/pause, the same key it is with the band closed.
+                            videoBand -> togglePlayback()
+
                             inMusicList -> activateMusicRow(musicCursor)
 
                             onOriginalButton -> requestOriginal()
@@ -1438,35 +1677,82 @@ fun ViewerScreen(
                 }
             },
     ) {
-        // The two layers, back one first so that the visible one is on top. Both are
-        // always composed: it is the alpha that moves with a page turn, not the model.
+        // The two layers, in a fixed composition order so each keeps its own alpha
+        // animation; the front one is lifted above the other with zIndex rather than by
+        // being composed last. Both are always composed: it is the transform and the alpha
+        // that move with a page turn, not the model.
+        //
+        // The zIndex lives inside this box on purpose. Put on the layers while they were
+        // direct children of the screen, it also lifted the front picture above the
+        // information band and the corner buttons — the details came up but were drawn
+        // under the photo, reported as "图片详情文字和按钮被图片给挡住了，按上键看不到按钮".
+        // The box is one ordinary child of the screen, so everything after it stays on top.
         //
         // A layer only records what it decoded. Bringing it forward is the queue's job —
         // see the effect above — so that one place decides what is on screen, and a
         // result that arrives for a request the layer has since been moved off cannot
         // move anything by itself.
-        for (layer in 0..1) {
-            PhotoLayer(
-                url = layerUrls[layer],
-                visible = layer == frontLayer,
-                onReady = { url ->
-                    loadedUrls = loadedUrls.toMutableList().also { it[layer] = url }
-                    failedUrls = failedUrls - url
-                },
-                onFailed = { url ->
-                    loadedUrls = loadedUrls.toMutableList().also { it[layer] = null }
-                    failedUrls = failedUrls + url
-                },
-            )
+        //
+        // The front layer fades in over the one it replaces, so the dissolve never lets the
+        // black window through. See [layerAlphas].
+        Box(modifier = Modifier.fillMaxSize()) {
+            for (layer in 0..1) {
+                val photoId = layerIds[layer]
+                PhotoLayer(
+                    url = layerUrls[layer],
+                    alphaTarget = layerAlphas[layer],
+                    alphaEpoch = layerEpochs[layer],
+                    crossfade = crossfadePhotos,
+                    screenAspect = screenAspect,
+                    modifier = Modifier.zIndex(if (layer == frontLayer) 1f else 0f),
+                    motion = { width, height ->
+                        when (photoId) {
+                            // The photo on screen — or the one about to be — moves.
+                            zoomedPhoto -> slideshowMotion(
+                                progress = zoomProgress.value,
+                                angleRadians = zoomAngle,
+                                widthPx = width,
+                                heightPx = height,
+                            )
+
+                            // The one it is replacing stays where it was when it started to fade.
+                            previousPhotoId -> slideshowMotion(
+                                progress = previousProgress,
+                                angleRadians = previousAngle,
+                                widthPx = width,
+                                heightPx = height,
+                            )
+
+                            else -> slideshowMotion(
+                                progress = 0f,
+                                angleRadians = 0f,
+                                widthPx = width,
+                                heightPx = height,
+                            )
+                        }
+                    },
+                    onReady = { url ->
+                        loadedUrls = loadedUrls.toMutableList().also { it[layer] = url }
+                        failedUrls = failedUrls - url
+                    },
+                    onFailed = { url ->
+                        loadedUrls = loadedUrls.toMutableList().also { it[layer] = null }
+                        failedUrls = failedUrls + url
+                    },
+                )
+            }
         }
 
-        if (current.isVideo) {
+        // The player is not built until somebody asks to watch: until then the layers above
+        // are drawing the video's own still, which is the poster this screen opens on.
+        if (current.isVideo && videoStarted) {
             val videoUrl = current.bestVideoUrl
             if (videoUrl != null) {
                 VideoPlayer(
                     url = videoUrl,
                     streams = viewModel.videoStreams,
                     playWhenReady = videoPlaying,
+                    handle = videoHandle,
                     modifier = Modifier.fillMaxSize(),
                     onFinished = { videoPlaying = false },
                 )
@@ -1494,6 +1780,19 @@ fun ViewerScreen(
                     color = Color.White.copy(alpha = 0.75f),
                 )
             }
+        }
+
+        // A video nobody has pressed OK on yet, and one that was paused or has finished:
+        // the one affordance this screen needs, drawn over the still rather than stated in
+        // a corner. It is not focusable — the whole screen is the focus target and OK is
+        // already the play key — so it says what the press will do instead of being a
+        // thing to walk to with the D-pad. Hidden while the band is open, because there OK
+        // belongs to the band's buttons and this would then be a lie.
+        if (current.isVideo && !videoPlaying && !showInfo && !frontIsLoading()) {
+            VideoPlayHint(
+                label = stringResource(R.string.viewer_video_play_hint),
+                modifier = Modifier.align(Alignment.Center),
+            )
         }
 
         // The danmaku layer, over the photo and under the two corner affordances: it may
@@ -1583,34 +1882,44 @@ fun ViewerScreen(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(32.dp))
-                SlideshowControls(
-                    slideshowRowOpen = slideshowRowOpen,
-                    onScanButton = onScanButton,
-                    reviewDisabled = reviewDisabled,
-                    canScan = canScan,
-                    scanLabel = scanLabel,
-                    onMainButton = onSlideshowButton,
-                    onOriginalButton = onOriginalButton,
-                    originalAvailable = canLoadOriginal,
-                    originalLoading = originalLoading,
-                    settingFocus = settingFocus,
-                    reviewControlsVisible = reviewControlsVisible,
-                    reviewSlideshowLabel = reviewSlideshowLabel,
-                    reviewSlideshowEnabled = reviewSlideshowEnabled,
-                    switchOn = switchOn,
-                    switchOff = switchOff,
-                    slideshowRunning = slideshowRunning,
-                    slideshowSeconds = slideshowSeconds,
-                    shuffled = slideshowShuffled,
-                    selectedMusic = selectedMusic,
-                    musicRows = trackRows,
-                    musicCursor = musicCursor,
-                    musicListOpen = musicListOpen,
-                    playLabel = playLabel,
-                    pauseLabel = pauseLabel,
-                    orderSequentialLabel = orderSequentialLabel,
-                    orderShuffleLabel = orderShuffleLabel,
-                )
+                if (current.isVideo && !slideshowRowOpen) {
+                    VideoTransport(
+                        handle = videoHandle,
+                        started = videoStarted,
+                        startHint = videoStartHint,
+                        seekHint = videoSeekHint,
+                        modifier = Modifier.width(460.dp),
+                    )
+                } else {
+                    SlideshowControls(
+                        slideshowRowOpen = slideshowRowOpen,
+                        onScanButton = onScanButton,
+                        reviewDisabled = reviewDisabled,
+                        canScan = canScan,
+                        scanLabel = scanLabel,
+                        onMainButton = onSlideshowButton,
+                        onOriginalButton = onOriginalButton,
+                        originalAvailable = canLoadOriginal,
+                        originalLoading = originalLoading,
+                        settingFocus = settingFocus,
+                        reviewControlsVisible = reviewControlsVisible,
+                        reviewSlideshowLabel = reviewSlideshowLabel,
+                        reviewSlideshowEnabled = reviewSlideshowEnabled,
+                        switchOn = switchOn,
+                        switchOff = switchOff,
+                        slideshowRunning = slideshowRunning,
+                        slideshowSeconds = slideshowSeconds,
+                        shuffled = slideshowShuffled,
+                        selectedMusic = selectedMusic,
+                        musicRows = trackRows,
+                        musicCursor = musicCursor,
+                        musicListOpen = musicListOpen,
+                        playLabel = playLabel,
+                        pauseLabel = pauseLabel,
+                        orderSequentialLabel = orderSequentialLabel,
+                        orderShuffleLabel = orderShuffleLabel,
+                    )
+                }
             }
         }
 
@@ -1643,6 +1952,15 @@ fun ViewerScreen(
 private const val NOTICE_MILLIS = 1800L
 
 /**
+ * How far one press of left/right moves a video.
+ *
+ * Ten seconds is the step every television player uses, and it is the distance a person
+ * skipping an advert or a slow opening actually wants. A held key repeats the event, so
+ * scrubbing a long clip is one press per ten seconds with no second gesture to learn.
+ */
+private const val VIDEO_SEEK_STEP_MS = 10_000L
+
+/**
  * The bounds a step's patience is held between, whatever the show's interval is.
  *
  * Between them a step waits as long as the show's own interval — the wait it is spending
@@ -1663,6 +1981,19 @@ private const val STEP_PATIENCE_MAX_MS = 12_000L
  * not endless.
  */
 private const val SHOW_WARM_LIMIT = 120
+
+/**
+ * How many intervals the push-in is stretched over.
+ *
+ * A photo can stay on screen for longer than its interval: the timer asks for the next
+ * picture at the interval and the current one remains until that picture is decoded (up to
+ * `STEP_PATIENCE_MAX_MS`), and a danmaku arrival can add [StayExtension.MAX_EXTRA_MS].
+ * With the default preview setting the step waits at most that patience for an original, so
+ * three intervals plus the comment extension is longer than the longest stay — the move does
+ * not finish and freeze half-way through a photo's time on screen, which was the
+ * "放大完就静止了" report. It is also what makes the same small move slower.
+ */
+private const val SLIDESHOW_ZOOM_SPAN = 3
 
 /** How often a running slideshow re-reads its list looking for changes. */
 private const val SLIDESHOW_REFRESH_MILLIS = 30_000L
@@ -1711,10 +2042,26 @@ private val MUSIC_LIST_MAX_HEIGHT = 280.dp
 /**
  * One of the viewer's two image layers.
  *
- * The visible one is fully opaque; the other is loaded and decoded out of sight at
- * exactly the same size, so that when it is brought forward there is nothing left to
- * wait for. `alpha` is used rather than leaving the hidden layer out of the tree, since
- * a layer that is not composed has no image loaded into it at all.
+ * The front one is opaque; the other is loaded and decoded out of sight at exactly the same
+ * size, so that when it is brought forward there is nothing left to wait for. Both stay
+ * composed — a layer that is out of the tree has no image loaded into it at all — and the
+ * front one's alpha is animated when [crossfade] is on, so a step dissolves rather than
+ * cutting.
+ *
+ * [alphaTarget] is the target rather than the current value: the animation itself lives
+ * here, which is what lets a new photo fade in over the old one while the old one stays put.
+ *
+ * [motion] is asked for the layer's measured size at draw time, so the scale and its drift
+ * are recomputed from the current animation values without recomposing the screen on every
+ * frame.
+ *
+ * A photo narrower or wider than the window is fitted with transparent bars. The bars get two
+ * colours sampled from the photograph and drawn as a vertical gradient — the colour of the
+ * picture, never the picture. This replaced a tiny `AsyncImage` decode: `AsyncImage` took its
+ * size from the layout, so the "tiny" decode was in fact the full portrait, and the
+ * `FillBounds` used at that time stretched the person sideways ("里边的人被全部都拉横着拉胖
+ * 了"). Averaging an 8×8 sample and drawing only the colour cannot stretch or reveal anything,
+ * and the sample is skipped entirely when the decoded picture leaves no bars.
  *
  * It draws [url] and nothing else — which still to ask for is the viewer's decision, not
  * the layer's — and reports the URL it finished with rather than an id, since that is
@@ -1724,29 +2071,192 @@ private val MUSIC_LIST_MAX_HEIGHT = 280.dp
 @Composable
 private fun PhotoLayer(
     url: String?,
-    visible: Boolean,
+    alphaTarget: Float,
+    alphaEpoch: Int,
+    crossfade: Boolean,
+    screenAspect: Float,
+    motion: (width: Float, height: Float) -> SlideshowMotion,
     onReady: (String) -> Unit,
     onFailed: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    AsyncImage(
-        model = url,
-        contentDescription = null,
-        contentScale = ContentScale.Fit,
+    // The picture's own decoded shape, not the NAS's width/height fields: it is the decoded
+    // bitmap that ContentScale.Fit letterboxes, and an EXIF rotation is already applied to
+    // it by the time the painter reports it.
+    var imageAspect by remember(url) { mutableFloatStateOf(0f) }
+    val wantsBackdrop = url != null && imageAspect > 0f &&
+        abs(imageAspect - screenAspect) > BACKDROP_ASPECT_EPSILON
+
+    // The backdrop is two colours sampled from the photograph, drawn as a gradient — not
+    // the photograph itself. An earlier version drew a tiny decode with an ImageRequest,
+    // but `AsyncImage` took its size from the screen and drew the full portrait, so on a
+    // television the side bands showed a horizontally stretched copy of the person
+    // ("里边的人被全部都拉横着拉胖了"). Averaging the pixels and drawing only the colour
+    // cannot stretch or reveal anything, whatever size the decode actually comes back at.
+    var backdropTop by remember(url) { mutableStateOf<Color?>(null) }
+    var backdropBottom by remember(url) { mutableStateOf<Color?>(null) }
+    val context = LocalContext.current
+    LaunchedEffect(url, wantsBackdrop) {
+        if (url == null || !wantsBackdrop) {
+            backdropTop = null
+            backdropBottom = null
+            return@LaunchedEffect
+        }
+        val request = ImageRequest.Builder(context)
+            .data(url)
+            .size(BACKDROP_SAMPLE_PX, BACKDROP_SAMPLE_PX)
+            .build()
+        val bitmap = runCatching {
+            (SingletonImageLoader.get(context).execute(request) as? SuccessResult)
+                ?.image
+                ?.toBitmap()
+        }.getOrNull()
+        if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) {
+            backdropTop = null
+            backdropBottom = null
+            return@LaunchedEffect
+        }
+        val split = (bitmap.height / 2).coerceIn(1, bitmap.height)
+        val bottomStart = if (split < bitmap.height) split else 0
+        backdropTop = averageColor(bitmap, 0, split)
+        backdropBottom = averageColor(bitmap, bottomStart, bitmap.height)
+    }
+
+    // A new epoch means this layer was pointed at another photo while out of sight: the
+    // alpha starts again at the target it was given then, which is 0. Without the key the
+    // animation would run from whatever it was showing before.
+    val layerAlpha = remember(alphaEpoch) { Animatable(alphaTarget) }
+    LaunchedEffect(alphaTarget, alphaEpoch, crossfade) {
+        layerAlpha.animateTo(
+            targetValue = alphaTarget,
+            animationSpec = if (crossfade) tween(CROSSFADE_MILLIS) else snap(),
+        )
+    }
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .alpha(if (visible) 1f else 0f),
-        onSuccess = { state ->
-            // `request.data` rather than the layer's URL: the painter reports the result
-            // of the request it was given, and a layer whose model has just changed must
-            // not mistake the *previous* photo arriving for this one.
-            if (url != null && state.result.request.data == url) onReady(url)
-        },
-        onError = { state ->
-            if (url != null && state.result.request.data == url) onFailed(url)
-        },
+            .graphicsLayer {
+                val m = motion(size.width.toFloat(), size.height.toFloat())
+                scaleX = m.scale
+                scaleY = m.scale
+                translationX = m.translationX
+                translationY = m.translationY
+                alpha = layerAlpha.value
+            },
+    ) {
+        val top = backdropTop
+        val bottom = backdropBottom
+        if (wantsBackdrop && top != null && bottom != null) {
+            // Two colours from the photograph, no pixels of it: nothing to recognise, and
+            // nothing that can be stretched. The scrim keeps the picture in front the
+            // brightest thing on screen.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(top, bottom))),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = BACKDROP_SCRIM)),
+            )
+        }
+        AsyncImage(
+            model = url,
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+            onSuccess = { state ->
+                // `request.data` rather than the layer's URL: the painter reports the result
+                // of the request it was given, and a layer whose model has just changed must
+                // not mistake the *previous* photo arriving for this one.
+                if (url != null && state.result.request.data == url) {
+                    val image = state.result.image
+                    if (image.height > 0) imageAspect = image.width.toFloat() / image.height
+                    onReady(url)
+                }
+            },
+            onError = { state ->
+                if (url != null && state.result.request.data == url) {
+                    imageAspect = 0f
+                    onFailed(url)
+                }
+            },
+        )
+    }
+}
+
+/**
+ * How much a decoded picture may differ from the window's aspect before it is letterboxed.
+ *
+ * The bars are only worth filling when there is a visible band; a photo within two per cent
+ * of the screen's shape fills it within a pixel or two.
+ */
+private const val BACKDROP_ASPECT_EPSILON = 0.02f
+
+/**
+ * How many pixels the backdrop's colours are sampled from.
+ *
+ * Eight is small enough that the sample cannot carry a face, and large enough that averaging
+ * its rows gives a colour from the photograph rather than one unlucky pixel. Whatever Coil
+ * returns is then averaged and drawn as a gradient — no image of the photo is drawn behind
+ * it, so no amount of stretching can put a person back into the bars.
+ */
+private const val BACKDROP_SAMPLE_PX = 8
+
+/** How much of the sampled colour survives the dark scrim over it. */
+private const val BACKDROP_SCRIM = 0.35f
+
+/**
+ * A little lift for the sampled colours.
+ *
+ * A photograph of a dark room averages to almost black, which would make the bars look like
+ * the black they replaced; raising the two colours slightly keeps the photograph's hue
+ * visible without bringing any of its detail back.
+ */
+private const val BACKDROP_COLOR_BOOST = 1.25f
+
+/**
+ * The average colour of the rows between [fromY] and [toY] of [bitmap].
+ *
+ * The bitmap is a tiny sample (see [BACKDROP_SAMPLE_PX]); this turns it into the two colours
+ * of the backdrop gradient. Alpha is ignored: every pixel of a decoded photograph is opaque.
+ */
+private fun averageColor(bitmap: Bitmap, fromY: Int, toY: Int): Color {
+    // Coil may hand back a hardware bitmap, and `getPixels` refuses those. The copy is 8×8
+    // at most, so it costs nothing and makes the read safe on every API level.
+    val readable = runCatching {
+        bitmap.copy(Bitmap.Config.ARGB_8888, /* isMutable = */ false)
+    }.getOrNull() ?: return Color.Black
+    val width = readable.width
+    val top = fromY.coerceIn(0, readable.height - 1)
+    val bottom = toY.coerceIn(top + 1, readable.height)
+    val height = bottom - top
+    val pixels = IntArray(width * height)
+    readable.getPixels(pixels, 0, width, 0, top, width, height)
+    var red = 0L
+    var green = 0L
+    var blue = 0L
+    for (pixel in pixels) {
+        red += (pixel shr 16) and 0xFF
+        green += (pixel shr 8) and 0xFF
+        blue += pixel and 0xFF
+    }
+    val count = pixels.size.coerceAtLeast(1)
+    return Color(
+        red = (red / (count * 255f) * BACKDROP_COLOR_BOOST).coerceAtMost(1f),
+        green = (green / (count * 255f) * BACKDROP_COLOR_BOOST).coerceAtMost(1f),
+        blue = (blue / (count * 255f) * BACKDROP_COLOR_BOOST).coerceAtMost(1f),
     )
 }
+
+/**
+ * How long one picture takes to dissolve into the next.
+ *
+ * Long enough to read as a dissolve rather than as a soft cut, short enough that even a
+ * three-second show spends most of its stay on a settled picture.
+ */
+private const val CROSSFADE_MILLIS = 1000
 
 /**
  * The paging queue, drawn in the bottom corner: one arrow per photo still on its way,
@@ -1802,6 +2312,12 @@ private fun PagingArrows(
  * The controls in the settings row, left to right: the play toggle, the interval, the
  * order and the background music. The interval and the order are steppers, moved with
  * up/down — see [ActionStepper]; the music pill opens [MusicTrackList] instead.
+ *
+ * 效果 is deliberately not a control here. It was tried as a sixth pill and it fits — but
+ * five is the number of these the band can hold beside the photo's own name, date and size
+ * without the details wrapping onto a second line and the filename losing its tail. It is a
+ * choice made once, like 预览原图, so it lives in 设置 → 幻灯片设置 and the viewer obeys the
+ * stored value.
  */
 private const val SETTING_PLAY = 0
 private const val SETTING_INTERVAL = 1
@@ -2393,10 +2909,138 @@ private fun QualityPill(label: String, original: Boolean) {
     }
 }
 
+/**
+ * What is offered over a video that is not playing: a play mark and the key that starts it.
+ *
+ * Not a button, and deliberately not focusable. The viewer is one focus target whose OK is
+ * already play/pause, so making this a real button would add a second place the D-pad can
+ * be and a second meaning for OK, in a screen that has exactly one. What it does instead is
+ * say what the next press does — the same bargain as the corner's "原图" button, which names
+ * the act rather than offering a menu.
+ *
+ * Drawn rather than set in a glyph: a "▶" is a font's business and a television's fallback
+ * font is nobody's friend, while a path is the same triangle on every box.
+ */
+@Composable
+private fun VideoPlayHint(label: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(116.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.45f))
+                .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.size(46.dp)) {
+                val mark = Path().apply {
+                    moveTo(size.width * 0.26f, size.height * 0.10f)
+                    lineTo(size.width * 0.86f, size.height * 0.50f)
+                    lineTo(size.width * 0.26f, size.height * 0.90f)
+                    close()
+                }
+                drawPath(mark, Color.White)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White.copy(alpha = 0.9f),
+        )
+    }
+}
+
+/**
+ * A video's band: where it has got to, how long it is, and the keys that act on it.
+ *
+ * No buttons, on purpose. With this bar up the arrows scrub and OK is play/pause (see
+ * `videoBand` and the key handler), so a row of buttons walked to with the D-pad would be
+ * the same feature, slower — and the thing a person asked for was "快进快退", not a menu to
+ * find it in. What is drawn is the state the picture cannot show — how much is left — plus
+ * the one thing a television cannot guess: which keys do it.
+ *
+ * The clock is polled rather than pushed from the player. The player lives inside
+ * [VideoPlayer] and rebuilding the whole viewer twice a second to move a bar would be a
+ * cost with nothing to show for it; this composable is the only reader.
+ */
+@Composable
+private fun VideoTransport(
+    handle: VideoHandle,
+    started: Boolean,
+    startHint: String,
+    seekHint: String,
+    modifier: Modifier = Modifier,
+) {
+    var position by remember { mutableStateOf(0L) }
+    var duration by remember { mutableStateOf(0L) }
+    val accent = MaterialTheme.colorScheme.primary
+
+    LaunchedEffect(handle) {
+        while (true) {
+            position = handle.positionMs()
+            duration = handle.durationMs()
+            delay(500)
+        }
+    }
+
+    Column(modifier = modifier, horizontalAlignment = Alignment.End) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp),
+        ) {
+            val radius = CornerRadius(size.height / 2f)
+            drawRoundRect(color = Color(0x55FFFFFF), cornerRadius = radius)
+            val fraction = if (duration > 0L) {
+                (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            if (fraction > 0f) {
+                drawRoundRect(
+                    color = accent,
+                    size = Size(size.width * fraction, size.height),
+                    cornerRadius = radius,
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "${videoClock(position)} / " +
+                if (duration > 0L) videoClock(duration) else "--:--",
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White.copy(alpha = 0.85f),
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = if (started) seekHint else startHint,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.6f),
+            textAlign = TextAlign.End,
+        )
+    }
+}
+
+/** `01:23`, or `1:02:03` once a clip is an hour long. */
+private fun videoClock(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0L)
+    val hours = total / 3600
+    val minutes = (total % 3600) / 60
+    val seconds = total % 60
+    return if (hours > 0) {
+        "%d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%02d:%02d".format(minutes, seconds)
+    }
+}
+
 /** Hides the system bars while the viewer is on screen. */
 @Composable
-private fun ImmersiveMode() {
-    val view = LocalView.current
+private fun ImmersiveMode() {    val view = LocalView.current
     val activity = LocalContext.current as? Activity
 
     DisposableEffect(view) {

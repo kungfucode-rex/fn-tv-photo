@@ -27,6 +27,7 @@ app/src/main/java/com/tvphoto/
     OkHttpDataSource.kt  视频走应用自己的 OkHttp 客户端（token、
                           访问码 cookie、固定证书信任）
     PreviewOriginal.kt   预览用原图还是大缩略图，以及某个安装选了哪个
+    SlideshowTransition.kt  幻灯片每张停留期间静止，还是缓缓推近
     SessionRepository.kt  登录生命周期、保活、过期后重新登录
     SessionRecovery.kt    过期之后重试的规则（纯逻辑，可单测）
     PhotoRepository.kt    界面唯一的数据入口

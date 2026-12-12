@@ -83,11 +83,17 @@
     <string name="viewer_step_slow">这张原图还没到，先看缩略图</string>
     <string name="viewer_action_play">播放</string>
     <string name="viewer_action_pause">暂停</string>
+    <!-- Over a video that is not playing: the viewer no longer starts one by itself. -->
+    <string name="viewer_video_play_hint">按 OK 播放</string>
+    <string name="viewer_video_playing_hint">播放中 · 按 ↑ 快进快退</string>
+    <string name="viewer_video_seek_hint">← 快退 10 秒 · OK %1$s · 快进 10 秒 →</string>
     <string name="viewer_interval_option">%1$d秒</string>
     <string name="viewer_interval_label">间隔</string>
     <string name="viewer_order_label">顺序</string>
     <string name="viewer_order_sequential">顺序</string>
     <string name="viewer_order_shuffle">随机</string>
+    <string name="slideshow_transition_none">无</string>
+    <string name="slideshow_transition_zoom">放大</string>
     <string name="viewer_added">新增 %1$d 张</string>
     <string name="viewer_removed">移除 %1$d 张</string>
     <string name="viewer_list_changed">新增 %1$d 张 · 移除 %2$d 张</string>
@@ -187,14 +193,18 @@
     <string name="screen_saver_none">不指定</string>
     <string name="screen_saver_none_hint">关闭屏保相册，不再自动播放</string>
 
-    <!-- 幻灯片设置. The same preferences the viewer's 幻灯片 row edits - one interval and
-         one order, two doors. The viewer is where they are usually changed, but a
-         slideshow is often set up before anyone is looking at a photo, and getting to that
-         row means opening a picture and pressing 幻灯片 first. -->
+    <!-- 幻灯片设置. The interval and the order are the same preferences the viewer's
+         幻灯片 row edits - two doors. The transition lives only here: the viewer's row has
+         no sixth slot for it without squeezing the photo's own details. The viewer is where
+         the first two are usually changed, but a slideshow is often set up before anyone is
+         looking at a photo, and getting to that row means opening a picture and pressing
+         幻灯片 first. -->
     <string name="settings_slideshow_interval_hint">每张照片停留的时间。</string>
     <string name="settings_slideshow_order_hint">顺序按列表走；随机从全部照片里抽。放映时幻灯片只走照片，视频会跳过。</string>
+    <string name="settings_slideshow_transition">切换效果</string>
+    <string name="settings_slideshow_transition_hint">无：画面保持静止，换图是直接切换。放大：每张照片停留期间缓缓推近，并随机向一个方向漂移；换图时上一张淡出、下一张淡入。</string>
     <string name="settings_slideshow_music">背景音乐</string>
-    <string name="settings_slideshow_same_hint">与查看器里「幻灯片」控制条上的同一设置共用一份值，改这里和改那里是一样的。</string>
+    <string name="settings_slideshow_same_hint">间隔和顺序与查看器里「幻灯片」控制条上的同一设置共用一份值，改这里和改那里是一样的。</string>
 
     <!-- Update check. Every value here is a state of one row, because a television has
          no second way in: no dialog to dismiss and nothing that can be typed. -->

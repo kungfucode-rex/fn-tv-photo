@@ -283,6 +283,47 @@ and `verify.js` asserts both the accepted and the rejected forms.
 `/api/v1/photos/albums`; those do not exist — its own source uses the two
 `folder/list` and `album/list` routes above.
 
+### A folder's file list carries no thumbnail URLs
+
+`folder_view/getFileList` does **not** answer like the other listings. A captured response
+(2026-12-12, a real NAS, a folder with 60 items) is a plain photo record per entry:
+
+```json
+{"id":73264,"ownerId":0,"dateTime":"2026:11:28 01:12:44","photoDateTime":"2026:11:28 01:12:44",
+ "fileType":"jpeg","isRaw":false,"category":"photo","fileName":"IMG_20261128_091244.jpeg",
+ "fileSize":5938801,"filePath":"/vol1/1000/Photos/MobileBackup/vivo V2609A/DCIM/2026/11/IMG_20261128_091244.jpeg",
+ "height":2250,"width":4000,"isLive":0,"rotation":0,"isCanPreview":1,"thumbnailStatus":1,
+ "photoUUID":"6c4ef2f9-6117-4db6-8f75-6f56922ef84b","fileHash":null}
+```
+
+There is **no `additional` block at all** — no `mUrl`, no `originalUrl`, no `videoUrl`. A
+client that reads its thumbnail addresses out of `additional.thumbnail.*`, as it can for
+`gallery/getList`, `album/photos`, `ai-person/…` and the shared-album listings, therefore
+gets nothing to draw for a folder's photos and renders a grid of empty tiles. The addresses
+have to be built from the two halves the record does carry:
+
+```
+still      {base}/p/api/v1/stream/p/t/{id}/{m|s|xs|xxs|o}/{photoUUID}
+video      {base}/p/api/v1/stream/v/{id}
+live photo {base}/p/api/v1/stream/v/{id}        (its clip, not a still)
+```
+
+This is the same route the ready-made URLs point at, and `fnphoto-tv`'s
+`FolderBrowseActivity` builds it by hand as well (`/p/api/v1/stream/p/t/{id}/s/{photoUUID}`),
+which is the independent confirmation that the id and the uuid are enough.
+
+Two further details of this endpoint, measured the same day:
+
+- `folderPath` must be a real absolute directory (`/vol1/1000/Photos/…`). `root_key`, the
+  synthetic root the web frontend uses before a tree node is selected, is answered with
+  **4023 `Does not exist or no permission`**, and so is a path with a trailing `/`.
+- A directory that holds only subdirectories answers `{"list":[],"total":0}` with `code:0`.
+  That is correct rather than an error: the photos live one level down. `/vol1/1000/Photos`
+  on the captured NAS is exactly that case, while
+  `/vol1/1000/Photos/MobileBackup/vivo V2609A/DCIM/2026/11` answers 60 items.
+
+`dateTime` keeps the `YYYY:MM:DD HH:MM:SS` colon form here, and `showFilePath` is empty.
+
 ### 5c. Albums other people shared with you
 
 `album/list` returns only the account's **own** albums. Albums another account has

@@ -37,6 +37,7 @@ import androidx.tv.material3.Text
 import com.tvphoto.BuildConfig
 import com.tvphoto.R
 import com.tvphoto.data.SessionState
+import com.tvphoto.data.shouldStartScreenSaver
 import com.tvphoto.ui.components.Spinner
 import com.tvphoto.ui.gallery.GalleryScreen
 import com.tvphoto.ui.home.HomeScreen
@@ -50,6 +51,12 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
     val restoring by viewModel.restoringSession.collectAsStateWithLifecycle()
     val recovering by viewModel.recoveringSession.collectAsStateWithLifecycle()
+
+    // The start-up cover is dropped only once this tree has actually seen `SignedIn`, not
+    // when the sign-in coroutine returns — see [MainViewModel.finishRestoringSession].
+    LaunchedEffect(sessionState) {
+        if (sessionState is SessionState.SignedIn) viewModel.finishRestoringSession()
+    }
 
     when {
         sessionState is SessionState.SignedIn -> SignedInRoot(viewModel)
@@ -167,6 +174,7 @@ private fun SignedInRoot(viewModel: MainViewModel) {
     val activityAt by viewModel.lastActivityAt.collectAsStateWithLifecycle()
     val screenSaverTarget by viewModel.screenSaverTarget.collectAsStateWithLifecycle()
     val screenSaverActive = stack.any { it is Screen.ScreenSaverAlbum }
+    val slideshowPlaying by viewModel.slideshowPlaying.collectAsStateWithLifecycle()
 
     // Coming back to the app counts as activity: a television that was switched to another
     // input for an hour has not been "left alone" in the way this feature means, and firing the
@@ -174,11 +182,20 @@ private fun SignedInRoot(viewModel: MainViewModel) {
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.recordActivity() }
 
     // Keyed on the timestamp, so any activity at all cancels the wait and starts a new one —
-    // there is no interval to poll. It waits only while there is an album to play and nothing
-    // is playing it, which is what stops a second trigger while the first is still loading.
-    LaunchedEffect(activityAt, screenSaverTarget, screenSaverActive) {
+    // there is no interval to poll. It waits only while there is an album to play, nothing is
+    // playing it, and no show of the user's own is running: a show is what the screensaver
+    // would start, and replacing it stops its music mid-photo. Pausing the show starts the
+    // idle wait again.
+    LaunchedEffect(activityAt, screenSaverTarget, screenSaverActive, slideshowPlaying) {
+        if (!shouldStartScreenSaver(
+                albumSet = screenSaverTarget != null,
+                screenSaverActive = screenSaverActive,
+                slideshowPlaying = slideshowPlaying,
+            )
+        ) {
+            return@LaunchedEffect
+        }
         val target = screenSaverTarget ?: return@LaunchedEffect
-        if (screenSaverActive) return@LaunchedEffect
         delay(BuildConfig.SCREEN_SAVER_IDLE_MILLIS)
         viewModel.openScreenSaver(target)
     }
